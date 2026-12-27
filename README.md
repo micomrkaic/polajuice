@@ -713,6 +713,29 @@ Tune in the page, keep the look under a name, save the .recipe, run
 the folder from the shell. `superjuice --recipe` and `RECIPE=` in
 super8ify take the same files.
 
+### Undo
+
+Every change to the look on the page can be taken back: **undo** and
+**redo** buttons above the picture, Ctrl+Z and Ctrl+Shift+Z (Cmd on a
+Mac; Ctrl+Y redoes too), in the browser-only page and under `polajuice
+serve` alike. A step is a *settled* state of the controls, not an event:
+the controls must have been still for 350 ms, so dragging a slider across
+its range is one step, and undoing in the middle of a gesture first makes
+that gesture a step. A state is held as its recipe text (plus the film
+menu's own choice, since "the camera's film" and that film by name are
+one recipe and two intentions, and a loaded `.cube`, which a recipe names
+but does not carry), and is put back through the same door a loaded
+recipe comes in by. That is why everything is covered without each
+control knowing about undo: the history listens at the one place every
+change to the look passes, the refresh of the recipe box.
+
+The buttons' tooltips say what a step would change ("undo: shadows 0.5
+to 0"). The history is of the look, not of pictures, so it survives
+choosing another photograph; it keeps 200 steps and lasts as long as the
+page. The shortcuts work while a slider has the focus, which is when
+they are wanted, and stand aside in a box of text, which has an undo of
+its own.
+
 ### Comparing looks: wipe, histogram, loupe, bracket
 
 Four tools on the view, all page-side (renders are unchanged):

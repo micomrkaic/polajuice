@@ -81,6 +81,8 @@
                          color:var(--ink); }
   .toolbar .seg button:last-child { border-right:0; }
   .toolbar .seg button.on { background:var(--ink); color:var(--paper); }
+  .toolbar .seg button:disabled { color:var(--muted); }
+  #undonote { font-size:0.74rem; color:var(--muted); }
   .toolbar .spacer { flex:1; }
   .toolbar select { width:auto; font-size:0.8rem; padding:0.2rem 0.3rem; }
   .toolbar .wipeside { font-size:0.8rem; color:var(--muted); display:inline-flex; gap:0.3rem; align-items:center; }
@@ -526,6 +528,11 @@ Ignored for instant cameras.">Edge effects <span class="val" id="edgeval">off</s
 <section class="stage">
   <div class="toolbar">
     <span class="seg">
+      <button id="undo" title="nothing to undo" disabled>undo</button>
+      <button id="redo" title="nothing to redo" disabled>redo</button>
+    </span>
+    <span id="undonote"></span>
+    <span class="seg">
       <button id="viewOriginal" title="the photo as loaded (hold \ for a glance)">original</button>
       <button id="viewA" title="the look pinned as A" disabled>A</button>
       <button id="viewB" class="on" title="the current look">current</button>
@@ -607,7 +614,7 @@ Ignored for instant cameras.">Edge effects <span class="val" id="edgeval">off</s
 "use strict";
 import { createEngine, probeNativeEngine } from "./engine.js";
 const $ = id => document.getElementById(id);
-const PAGE_VERSION = "1.35.0";   // kept in step by scripts/release checks
+const PAGE_VERSION = "1.36.0";   // kept in step by scripts/release checks
 
 /* ---- state --------------------------------------------------------- */
 let engine = null;      /* the engine renders go to: native when served by polajuice, else wasm */
@@ -779,6 +786,92 @@ function showRecipe(text) {
 
 function refreshRecipeFromControls() {
   showRecipe(recipeText(recipeFromControls()));
+  undoTouch();
+}
+
+/* ---- undo ----------------------------------------------------------- *
+ * The history of the look. A step is a settled state of the controls,
+ * held as its recipe text (and the loaded .cube, which a recipe names but
+ * does not carry): a slider dragged from one place to another is one
+ * step, however many values it passed through, because a state is taken
+ * only once the controls have been still for UNDO_SETTLE milliseconds.
+ * Every change to the look passes through refreshRecipeFromControls, so
+ * that is the one place the history listens. Undo and redo put a state
+ * back through applyRecipe, the same door a loaded recipe comes in by.
+ * Pictures are not part of it: the history is of the look, and stays
+ * when another picture is chosen. It lasts as long as the page. */
+const UNDO_MAX = 200, UNDO_SETTLE = 350;
+let undoStack = [], undoAt = -1, undoTimer = null, undoReady = false, undoApplying = false;
+/* the film menu's own choice is kept beside the recipe: "the camera's own
+ * film" and that film by name are one recipe and two different choices
+ * (the first follows the camera when it changes) */
+const undoSnap = () => ({ text: recipeText(recipeFromControls()), cube: customCube, film: $("film").value });
+function undoCommit() {
+  if (undoTimer) { clearTimeout(undoTimer); undoTimer = null; }
+  if (!undoReady || undoApplying) return;
+  const snap = undoSnap();
+  const top = undoStack[undoAt];
+  if (top && top.text === snap.text && top.cube === snap.cube && top.film === snap.film) return;
+  undoStack.length = undoAt + 1;          /* a new change forgets what was undone */
+  undoStack.push(snap);
+  if (undoStack.length > UNDO_MAX) undoStack.shift();
+  undoAt = undoStack.length - 1;
+  if ($("undonote")) $("undonote").textContent = "";
+  undoButtons();
+}
+function undoTouch() {
+  if (!undoReady || undoApplying) return;
+  if (undoTimer) clearTimeout(undoTimer);
+  undoTimer = setTimeout(undoCommit, UNDO_SETTLE);
+}
+/* what differs between two states, for a person: "shadows 0.5 to 0" */
+function undoDiff(from, to) {
+  const a = parseRecipe(from.text), b = parseRecipe(to.text);
+  const out = [];
+  for (const k of Object.keys(b)) if (a[k] !== b[k]) out.push(`${k} ${a[k] ?? "-"} to ${b[k]}`);
+  if (from.cube !== to.cube && !out.length) out.push("the loaded .cube");
+  if (!out.length && from.film !== to.film) out.push("the film choice");
+  return out.length > 2 ? `${out[0]}, ${out[1]} and ${out.length - 2} more` : out.join(", ");
+}
+function undoButtons() {
+  const u = $("undo"), r = $("redo");
+  if (!u || !r) return;
+  const back = undoAt > 0, fwd = undoAt >= 0 && undoAt < undoStack.length - 1;
+  u.disabled = !back;
+  r.disabled = !fwd;
+  u.title = back ? `undo: ${undoDiff(undoStack[undoAt], undoStack[undoAt - 1])} (Ctrl+Z; ${undoAt} step${undoAt === 1 ? "" : "s"} back)`
+                 : "nothing to undo";
+  r.title = fwd ? `redo: ${undoDiff(undoStack[undoAt], undoStack[undoAt + 1])} (Ctrl+Shift+Z or Ctrl+Y)` : "nothing to redo";
+}
+function undoGo(step) {
+  undoCommit();                            /* a change still settling is a step of its own */
+  const target = undoAt + step;
+  if (!undoReady || target < 0 || target >= undoStack.length) return false;
+  const from = undoStack[undoAt], to = undoStack[target];
+  undoApplying = true;
+  try {
+    applyRecipe(parseRecipe(to.text));
+    customCube = to.cube;                  /* applyRecipe drops a loaded cube; the state had one or not */
+    if ([...($("film").options || [])].some(o => o.value === to.film)) $("film").value = to.film;
+    showRecipe(recipeText(recipeFromControls()));
+  } finally { undoApplying = false; }
+  if (undoTimer) { clearTimeout(undoTimer); undoTimer = null; }
+  undoAt = target;
+  undoButtons();
+  if ($("undonote")) $("undonote").textContent = `${step < 0 ? "undid" : "redid"} ${undoDiff(from, to)}`;
+  scheduleRender();
+  return true;
+}
+/* the state the page starts from: the first thing undo can return to */
+function undoStart() {
+  undoReady = true;
+  undoStack = [undoSnap()];
+  undoAt = 0;
+  undoButtons();
+}
+function undoWire() {
+  $("undo").addEventListener("click", () => undoGo(-1));
+  $("redo").addEventListener("click", () => undoGo(1));
 }
 
 /* set the controls from a recipe; returns a note about anything that
@@ -1014,10 +1107,12 @@ async function boot() {
 
   wireCustomCube();
   toneWire();
+  undoWire();
   scheduleTone();
   await refreshPresetList();
   refreshRecipeFromControls();
   if (engine.native) await listFolder();
+  undoStart();
   setStatus(engine.native ? "ready — pick an image from the folder, or drop one"
                           : "ready — drop a photo, or click a sample");
 }
@@ -2153,6 +2248,19 @@ $("batch").addEventListener("click", async () => {
 if (typeof document.addEventListener === "function") {
   document.addEventListener("keydown", e => {
     const tag = (e.target && e.target.tagName) || "";
+    /* undo and redo work from anywhere but a box of text, which has its
+     * own: a slider keeps the focus after it is dragged, and that is
+     * exactly when undo is wanted */
+    const typing = tag === "TEXTAREA" || (tag === "INPUT" && !/^(range|checkbox|radio|button|file)$/.test(e.target.type || ""));
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing) {
+      const k = (e.key || "").toLowerCase();
+      if (k === "z" || k === "y") {
+        e.preventDefault();
+        undoGo(k === "y" || e.shiftKey ? 1 : -1);
+        return;
+      }
+    }
+    if (e.ctrlKey || e.metaKey) return;      /* the browser's own shortcuts: copy is not "pin" */
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (e.key === "\\" && !glance) { glance = true; showView("original"); }
     else if (e.key === "a") showView(view === "A" ? "B" : (pinned ? "A" : "B"));

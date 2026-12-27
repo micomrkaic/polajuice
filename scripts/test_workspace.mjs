@@ -200,6 +200,42 @@ await page.waitForFunction(() => /\ntemp=0.6\n/.test(document.getElementById("re
 if (!/--temp 0.6/.test(await page.$eval("#cli", e => e.textContent))) fail("CLI line lacks --temp");
 await page.$eval("#temp", e => { e.value = "0"; e.dispatchEvent(new Event("input", { bubbles: true })); });
 await page.waitForFunction(() => /\ntemp=0\n/.test(document.getElementById("recipe").value), null, { timeout: 60000 });
+// 1.36: undo and redo, by the keyboard with the slider still holding the
+// focus (which is when it is wanted) and by the buttons; a camera change
+// goes back with its film choice; the re-render follows
+{
+  const val = id => page.$eval("#" + id, e => e.value);
+  const move = async (id, v) => {
+    await page.focus("#" + id);
+    await page.$eval("#" + id, (e, v) => { e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); }, v);
+    await page.waitForTimeout(600);
+  };
+  const ev0 = await val("ev"), cam0 = await val("camera"), film0 = await val("film");
+  await move("ev", "0.8");
+  await move("contrast", "0.4");
+  await page.keyboard.press("Control+z");
+  if (await val("contrast") !== "0" || await val("ev") !== "0.8") fail("Ctrl+Z from a focused slider: contrast " + await val("contrast") + ", ev " + await val("ev"));
+  await page.keyboard.press("Control+z");
+  if (parseFloat(await val("ev")) !== parseFloat(ev0)) fail("second Ctrl+Z left ev at " + await val("ev"));
+  await page.keyboard.press("Control+Shift+z");
+  await page.keyboard.press("Control+y");
+  if (await val("ev") !== "0.8" || await val("contrast") !== "0.4") fail("redo by Ctrl+Shift+Z then Ctrl+Y: ev " + await val("ev") + ", contrast " + await val("contrast"));
+  if (!await page.$eval("#redo", e => e.disabled)) fail("redo still offered at the newest step");
+  await page.waitForFunction(() => /\nev=0\.8\n/.test(document.getElementById("recipe").value) && /\ncontrast=0\.4\n/.test(document.getElementById("recipe").value) && /rendered in/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  await page.selectOption("#camera", cam0 === "bw-35" ? "35mm-slide" : "bw-35");
+  await page.waitForTimeout(600);
+  await page.click("#undo");
+  if (await val("camera") !== cam0 || await val("film") !== film0) fail("undo of a camera change: " + await val("camera") + " / " + await val("film"));
+  if (!/^undid camera /.test(await page.$eval("#undonote", e => e.textContent))) fail("undo note: " + await page.$eval("#undonote", e => e.textContent));
+  await page.click("#undo");
+  await page.click("#undo");
+  if (parseFloat(await val("ev")) !== parseFloat(ev0) || await val("contrast") !== "0") fail("undo back to the start: ev " + await val("ev") + ", contrast " + await val("contrast"));
+  await page.waitForFunction(() => !/\ncontrast=0\.4\n/.test(document.getElementById("recipe").value) && /rendered in/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  /* typing in a text box keeps the browser's own undo */
+  await page.focus("#seed");
+  await page.keyboard.press("Control+z");
+  if (await val("contrast") !== "0" || !(await page.$eval("#redo", e => !e.disabled))) fail("Ctrl+Z in a text box moved the look's history");
+}
 // 1.34: the tone equalizer. The graph is drawn from the engine's curve with
 // four numbered handles; dragging one up and sideways sets its band's lift
 // and center, re-renders, and comes back in the recipe; flatten all undoes it
@@ -351,4 +387,4 @@ const real = errors.filter(e => !/404/.test(e));
 if (real.length) fail("page errors: " + real.join(" | "));
 await browser.close();
 server.close();
-console.log("workspace in Chromium ok: render, recipe from the JPEG, live re-render, A/B, histogram, clipping, wipe, bracket, loupe, tone equalizer, kept looks");
+console.log("workspace in Chromium ok: render, recipe from the JPEG, live re-render, A/B, histogram, clipping, wipe, bracket, loupe, undo, tone equalizer, kept looks");

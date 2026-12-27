@@ -169,9 +169,22 @@ for pattern in '*.jpg' '*.JPG' '*.jpeg' '*.png' '*.ppm' 'data/luts/' \
                '!web/samples/*.jpg' '!web/samples/*.json' \
                '*.DNG' '*.dng' '*.NEF' '*.nef' '*.xmp' '/*.cube' '/*.svg' '/*.dtstyle' 'docs/GUIDE.html' \
                'node_modules' 'scripts/package.json' 'scripts/package-lock.json' \
+               '__pycache__/' \
+               '!docs/guide/photos/*.jpg' '!docs/guide/img/*.jpg' '!docs/guide/img/*.png' \
+               '!tests/ref/*.png' \
                '!tests/raw/*'; do
     grep -qxF "$pattern" .gitignore || echo "$pattern" >> .gitignore
 done
+# The guide's six photographs and its rendered figures are part of the
+# document, like the sample photos: from 1.33.0 to 1.35.0 the *.jpg rule
+# above kept them out of every commit, so docs/GUIDE.md on GitHub showed
+# its diagrams and no pictures, and a fresh clone failed 'make check'.
+# The five reference renders under tests/ref were kept out the same way
+# by *.png, for much longer: test_core asserts on them, so a clone could
+# never pass it. The un-ignores are appended, so they follow those rules
+# and win; the add below then takes the files in. And a compiled Python file that slipped
+# in before __pycache__ was ignored is dropped from the index.
+git rm -r -q --cached --ignore-unmatch -- tools/__pycache__ >/dev/null 2>&1 || true
 # the last match wins in .gitignore: the un-ignore of the synthetic raws
 # must follow the raw ignores, wherever an older checkout had it
 grep -vxF '!tests/raw/*' .gitignore > .gitignore.tmp

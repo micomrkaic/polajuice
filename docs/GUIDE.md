@@ -12,7 +12,7 @@ advice on style. It assumes nothing: if you have never set an exposure or
 opened a terminal, start at the top. If you have done both for decades, the
 contents will take you where you want to go.
 
-Written for polajuice 1.35 and later. The photographs are the author's own
+Written for polajuice 1.36 and later. The photographs are the author's own
 (© Mico Mrkaic, CC BY 4.0) and ship with the program.
 
 ---
@@ -1547,6 +1547,17 @@ What is on it:
 - **The view**, re-rendered as you move a control, with three states:
   *original*, *current*, and *A*, a look you have pinned to compare
   against.
+- **Undo and redo**: two buttons above the picture, and Ctrl+Z and
+  Ctrl+Shift+Z (Cmd on a Mac; Ctrl+Y also redoes). Every change to the
+  look is a step: a slider dragged from one place to another is one step,
+  however far it went. Hover over the undo button to read what it would
+  put back ("shadows 0.5 to 0"). Changing the camera, loading a recipe,
+  taking a cell from a bracket and dragging a tone handle are all steps
+  like any other, so nothing you try on the page is a risk. The history
+  is of the look, not of the pictures: it stays when you choose another
+  photograph, holds the last 200 steps, and lasts until you close or
+  reload the page. For anything you want to keep longer, name it as a
+  kept look.
 - **Wipe** (key `w`): two versions side by side under a divider you drag,
   aligned on the picture even when one is a cropped instant print.
 - **Tone curve**: the look's tone curve, drawn by the engine, with the

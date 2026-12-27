@@ -318,6 +318,40 @@ await elems["render"].handlers["click"]();
 if (elems["status"].className === "error")
   throw new Error("print render failed: " + elems["status"].textContent);
 console.log("print axis in-page ok (selector separate, render passes)");
+// 1.36: undo and redo. A settled state of the controls is a step; undo puts
+// the one before it back through the recipe; a change that has not settled
+// yet is still its own step; a new change forgets what was undone
+{
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  if (!elems["undo"].handlers["click"] || !elems["redo"].handlers["click"]) throw new Error("undo/redo not wired");
+  await pause(500);                                   /* whatever the tests above did has settled */
+  elems["ev"].value = "0.7"; elems["ev"].handlers["input"]();
+  await pause(500);
+  if (elems["undo"].disabled) throw new Error("undo still disabled after a change");
+  if (!/^undo: ev [-0-9.]+ to [-0-9.]+ /.test(elems["undo"].title)) throw new Error("undo title does not say what it would undo: " + elems["undo"].title);
+  elems["shadows"].value = "0.5"; elems["shadows"].handlers["input"]();
+  elems["undo"].handlers["click"]();                  /* at once: the unsettled change is a step too */
+  if (parseFloat(elems["shadows"].value) !== 0 || elems["ev"].value !== "0.7") throw new Error("undo of an unsettled change: shadows " + elems["shadows"].value + ", ev " + elems["ev"].value);
+  if (!/\nshadows=0\n/.test(elems["recipe"].value) || !/\nev=0\.7\n/.test(elems["recipe"].value)) throw new Error("recipe after undo:\n" + elems["recipe"].value);
+  if (/--shadows/.test(elems["cli"].textContent) || !/--ev 0\.7\b/.test(elems["cli"].textContent)) throw new Error("CLI line after undo: " + elems["cli"].textContent);
+  if (elems["redo"].disabled || !/^undid shadows 0\.5 to 0$/.test(elems["undonote"].textContent)) throw new Error("after undo: redo " + elems["redo"].disabled + ", note '" + elems["undonote"].textContent + "'");
+  elems["undo"].handlers["click"]();
+  if (parseFloat(elems["ev"].value) === 0.7) throw new Error("second undo left ev at 0.7");
+  elems["redo"].handlers["click"]();
+  elems["redo"].handlers["click"]();
+  if (elems["ev"].value !== "0.7" || elems["shadows"].value !== "0.5" || !elems["redo"].disabled) throw new Error("redo twice: ev " + elems["ev"].value + ", shadows " + elems["shadows"].value + ", redo disabled " + elems["redo"].disabled);
+  elems["undo"].handlers["click"]();
+  elems["contrast"].value = "0.3"; elems["contrast"].handlers["input"]();
+  await pause(500);
+  if (!elems["redo"].disabled) throw new Error("a new change did not forget the undone step");
+  elems["undo"].handlers["click"]();
+  if (parseFloat(elems["contrast"].value) !== 0 || parseFloat(elems["shadows"].value) !== 0 || elems["ev"].value !== "0.7") throw new Error("undo after a new change");
+  /* a render must not count as a change, nor an undo as one */
+  await elems["render"].handlers["click"]();
+  await pause(500);
+  if (elems["redo"].disabled) throw new Error("rendering after an undo threw the redo away");
+  console.log("undo and redo: steps settle, unsettled changes count, redo survives a render and dies with a new change");
+}
 console.log(`help panel: ${elems["helpcameras"].children.length / 2} cameras described`);
 await rm(filmsDir, { recursive: true, force: true });
 console.log("page handlers wired and render path exercised in-page");

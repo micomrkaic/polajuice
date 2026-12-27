@@ -1,0 +1,57 @@
+1.36.0: undo on the page; the guide's pictures reach the repository
+
+Undo and redo for the workspace page, served or browser-only: two
+buttons above the picture, Ctrl+Z and Ctrl+Shift+Z (Cmd on a Mac;
+Ctrl+Y redoes too).
+
+What a step is. A settled state of the controls, not an event: the
+controls must have been still for 350 ms, so a slider dragged across
+its range is one step however many values it passed through. Undoing
+while a change is still settling first makes that change a step, so a
+quick Ctrl+Z after a drag undoes the drag.
+
+How. A state is held as its recipe text, with two things a recipe does
+not say: the film menu's own choice ("the camera's film" and that film
+by name are one recipe and two intentions - the first follows the
+camera when it changes) and a loaded .cube, which a recipe names but
+does not carry. Undo puts a state back through applyRecipe, the door a
+loaded recipe comes in by. The history listens at the one place every
+change to the look already passes, the refresh of the recipe box, so
+sliders, menus, the tone handles, a bracket cell taken, a recipe or a
+kept look loaded, a lens profile applied and the trim are all covered
+without any of them knowing about undo, and whatever control is added
+next will be too. A render is not a step, nor is an undo.
+
+The buttons' tooltips say what a step would change ("undo: shadows 0.5
+to 0"), and a note beside them says what the last one did. The history
+is of the look, not of pictures: it stays when another photograph is
+chosen. 200 steps, for as long as the page is open. The shortcuts work
+while a slider holds the focus - which is when undo is wanted, and the
+old key handler ignored every key there - and stand aside in a box of
+text, which has an undo of its own. Keys held with Ctrl or Cmd no
+longer reach the single-letter shortcuts (Ctrl+R used to re-render on
+its way to reloading the page).
+
+A fault of mine since 1.33.0, found by starting this work from a clone
+of the repository instead of from a tarball: the repository's *.jpg
+rule kept the guide's six photographs and its 71 rendered figures out
+of every commit. docs/GUIDE.md on GitHub has shown its diagrams and no
+pictures since then, and a fresh clone fails 'make check' and
+'make install'. The PDF was unaffected. release.sh now un-ignores
+docs/guide/photos and docs/guide/img, so this release commits them. The
+same rule for *.png had kept the five reference renders of
+tests/ref out for much longer; test_core asserts on them, so no clone
+could pass it. They are un-ignored and committed too. release.sh also
+ignores __pycache__ and drops the compiled Python file that had been
+committed under tools/.
+
+Docs: the guide's page section, the README's workspace section, the
+man page. No change to the engine: renders are byte-identical to
+1.35.0.
+
+Tests: in the stand-in page (steps settle, an unsettled change counts,
+titles and note say what changed, redo survives a render and dies with
+a new change) and in a real browser (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y
+from a focused slider, a camera change undone with its film choice,
+back to the start, the re-render following, and a text box left
+alone).
