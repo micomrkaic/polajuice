@@ -48,6 +48,8 @@ static void usage(FILE *stream)
         "  polajuice cameras              list the cameras\n"
         "  polajuice describe CAMERA      one camera in detail\n"
         "  polajuice films [NAME]         list the film library, or what matches\n"
+        "  polajuice lenses [NAME]        the real lenses --glass takes; one in detail\n"
+        "                                 (--json: the whole table, for a program)\n"
         "  polajuice inspect INPUT        what a file is; a render's recipe; a lens\n"
         "  polajuice paths                where films, prints and the page are found\n"
         "  polajuice -h, --help           this help ('man polajuice' has more)\n"
@@ -173,6 +175,22 @@ static void usage(FILE *stream)
         "                          'polajuice curves' draws the result; the page\n"
         "                          has the bands as handles on the curve\n"
         "\n"
+        "A REAL LENS (between the light and the film; it takes the place of the\n"
+        "camera's own lens, whose softness and vignette go)\n"
+        "      --glass NAME        take the picture through a real lens: rokkor-50,\n"
+        "                          helios-44, takumar-50, fujian-35, kinon-50 ...\n"
+        "                          ('polajuice lenses' lists them, 'polajuice\n"
+        "                          lenses NAME' shows one). Any part of a name\n"
+        "                          that fits one lens will do. The lens brings\n"
+        "                          its distortion, dark corners, softness, glow,\n"
+        "                          swirl, color fringes, flare and cast. Default\n"
+        "                          none\n"
+        "      --aperture F        the f-number it is set to, such as 2.8 or 8.\n"
+        "                          0 (default) is wide open, where a lens has\n"
+        "                          the most character; stopping down clears the\n"
+        "                          glow and the corners. Held to the stops the\n"
+        "                          lens has; a projection lens has only one\n"
+        "\n"
         "LENS AND FRAMING (applied to the input first)\n"
         "      --lens auto|none    auto: a raw file's lens profile sets\n"
         "                          --distortion and --devignette where you left\n"
@@ -283,6 +301,79 @@ static int list_cameras(void)
                processes[0] ? processes : "none (sealed process)", "",
                film ? film : "(built-in scalar engine)");
     }
+    return EXIT_SUCCESS;
+}
+
+/* the lenses --glass takes: the table, or one lens stop by stop */
+static int list_lenses(const char *name, float aperture)
+{
+    if (!name) {
+        const char *kind = "";
+        for (size_t i = 0; i < pj_glass_count(); ++i) {
+            const PjGlassInfo *g = pj_glass_at(i);
+            if (strcmp(kind, g->kind)) { kind = g->kind; printf("%s%s\n", i ? "\n" : "", kind); }
+            char ap[32];
+            if (g->f_min > g->f_open) snprintf(ap, sizeof ap, "f/%g-%g", (double)g->f_open, (double)g->f_min);
+            else snprintf(ap, sizeof ap, "f/%g only", (double)g->f_open);
+            printf("  %-15s %-38s %-10s %c\n      %s\n", g->id, g->name, ap, g->grade, g->note);
+        }
+        printf("\nThe letter is how much of a lens is measured: A its distortion, falloff,\n"
+               "color fringes and resolution; B some of them; C none - described from\n"
+               "published accounts and its design. 'polajuice lenses NAME' shows one\n"
+               "lens stop by stop; docs/PRESET_SOURCES.md says where each figure is from.\n"
+               "Use: polajuice apply IN -c CAMERA --glass NAME [--aperture F]\n");
+        return EXIT_SUCCESS;
+    }
+    int index = pj_glass_find(name);
+    if (index <= 0) {
+        fprintf(stderr, "polajuice: no one lens is called '%s' ('polajuice lenses' lists them)\n", name);
+        return EXIT_FAILURE;
+    }
+    const PjGlassInfo *g = pj_glass_at((size_t)index - 1);
+    PjGlassState st;
+    pj_glass_state(index, 0.0f, &st);
+    printf("%s  (--glass %s)\n  %s; %s\n  %s\n", g->name, g->id, g->design, g->coating, g->note);
+    printf("  described on a %.0f mm diagonal%s\n", (double)g->format_diag,
+           g->format_diag > 50.0f ? " (6 x 6 film)" : g->format_diag > 40.0f ? " (the 35 mm frame)" :
+           g->format_diag > 25.0f ? " (APS-C)" : " (Micro Four Thirds)");
+    printf("\n  at any aperture\n");
+    if (fabsf(st.distortion) < 0.0005f) printf("    distortion       none to speak of\n");
+    else printf("    distortion       %.1f%% %s at the corners\n", (double)fabsf(st.distortion) * 100.0,
+                st.distortion > 0.0f ? "barrel" : "pincushion");
+    printf("    color fringes    red %+.2f, blue %+.2f (thousandths of the distance from the center)\n",
+           (double)st.ca_red * 1000.0, (double)st.ca_blue * 1000.0);
+    printf("    veiling glare    %.1f%% of the mean light\n", (double)st.veil * 100.0);
+    if (fabsf(st.tint[2] - st.tint[0]) > 0.02f)
+        printf("    cast             %s (blue %.2f stops under red)\n", st.tint[2] < st.tint[0] ? "warm" : "cool",
+               (double)log2f(st.tint[0] / st.tint[2]));
+    else printf("    cast             neutral\n");
+    if (st.circle > 0.0f) printf("    image circle     ends %s the corners\n", st.circle < 1.0f ? "just inside" : "at");
+    printf("\n  stop by stop%s\n"
+           "    f/     corners    half field   center    edge      glow    swirl\n"
+           "           (stops)    (stops)      (l/mm)    (l/mm)    (%%)\n",
+           g->f_min > g->f_open ? "" : " (no diaphragm: one aperture)");
+    float stops[13];
+    size_t count = pj_glass_stops(index, stops, 12);
+    if (aperture > 0.0f) {
+        /* the one asked for, where it falls */
+        PjGlassState at;
+        pj_glass_state(index, aperture, &at);
+        bool have = false;
+        for (size_t i = 0; i < count; ++i) if (fabsf(stops[i] - at.fnumber) < 0.01f) have = true;
+        if (!have) {
+            size_t k = count;
+            while (k > 0 && stops[k - 1] > at.fnumber) { stops[k] = stops[k - 1]; --k; }
+            stops[k] = at.fnumber;
+            ++count;
+        }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        pj_glass_state(index, stops[i], &st);
+        printf("    %-6g -%-9.2f -%-11.2f %-9.0f %-9.0f %-7.1f %.2f\n", (double)stops[i], (double)st.falloff,
+               (double)st.falloff_mid, (double)st.res_center, (double)st.res_edge, (double)st.glow * 100.0,
+               (double)st.swirl);
+    }
+    printf("\n  grade %c: %s\n", g->grade, g->basis);
     return EXIT_SUCCESS;
 }
 
@@ -471,6 +562,10 @@ static int apply(int argc, char **argv)
         else if (argv[i][0] == '-' && argv[i][1] == '-' && pj_scene_is_key(argv[i] + 2) && i + 1 < argc) {
             const char *key = argv[i] + 2;
             if (!pj_scene_set(&options, key, argv[++i])) {
+                if (!strcmp(key, "glass")) {
+                    fprintf(stderr, "polajuice: no one lens is called '%s' ('polajuice lenses' lists them)\n", argv[i]);
+                    return EXIT_FAILURE;
+                }
                 size_t n; const PjSceneKey *k = pj_scene_keys(&n);
                 for (size_t j = 0; j < n; ++j)
                     if (!strcmp(k[j].key, key))
@@ -886,6 +981,22 @@ int main(int argc, char **argv)
         return list_cameras();
     if (!strcmp(argv[1], "films"))
         return list_films(argc > 2 ? argv[2] : NULL);
+    if (!strcmp(argv[1], "lenses") || !strcmp(argv[1], "glass")) {
+        const char *name = NULL;
+        float aperture = 0.0f;
+        for (int i = 2; i < argc; ++i) {
+            if (!strcmp(argv[i], "--aperture") && i + 1 < argc) aperture = strtof(argv[++i], NULL);
+            else if (!strcmp(argv[i], "--json")) {
+                char *json = malloc(65536);
+                if (!json || !pj_glass_json(json, 65536)) { free(json); return EXIT_FAILURE; }
+                puts(json);
+                free(json);
+                return EXIT_SUCCESS;
+            }
+            else name = argv[i];
+        }
+        return list_lenses(name, aperture);
+    }
     if (!strcmp(argv[1], "describe") && argc > 2) {
         const char *description = pj_preset_description(argv[2]);
         if (!description) {

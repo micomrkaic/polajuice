@@ -117,6 +117,9 @@ static void usage(FILE *stream)
         "      --denoise --sharpen --distortion --devignette --rotate\n"
         "      --keystonev --keystoneh --trimx --trimy --trimw --trimh\n"
         "                          lens and framing, as polajuice\n"
+        "      --glass NAME        take the film through a real lens (rokkor-50,\n"
+        "                          helios-44, kinon-50 ...: 'polajuice lenses')\n"
+        "      --aperture F        its f-number; 0 (default) is wide open\n"
         "      --age NUMBER        0..1\n"
         "      --strength NUMBER   0..1\n"
         "      --grain MODEL       classic (default) or silver (grain from\n"
@@ -226,7 +229,8 @@ int main(int argc, char **argv)
         else if (argv[i][0] == '-' && argv[i][1] == '-' && pj_scene_is_key(argv[i] + 2) && i + 1 < argc) {
             const char *key = argv[i] + 2;
             if (!pj_scene_set(&options, key, argv[++i])) {
-                fprintf(stderr, "invalid --%s '%s'\n", key, argv[i]);
+                if (!strcmp(key, "glass")) fprintf(stderr, "superjuice: no one lens is called '%s' ('polajuice lenses' lists them)\n", argv[i]);
+                else fprintf(stderr, "invalid --%s '%s'\n", key, argv[i]);
                 return EXIT_FAILURE;
             }
         }

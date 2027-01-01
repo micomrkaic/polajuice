@@ -70,6 +70,14 @@ cmp -s "$TMP/clip.jpg" "$TMP/recon.jpg" && { echo "test_serve: recover=1 rendere
 ./polajuice inspect "$TMP/recon.jpg" | grep -q '^recover=1$' || { echo "test_serve: served recipe lacks recover"; exit 1; }
 ./polajuice apply "$TMP/dir/tiny.dng" -c 35mm-negative --no-film --recover 1 -o "$TMP/recon_cli.jpg" >/dev/null 2>&1
 cmp -s "$TMP/recon.jpg" "$TMP/recon_cli.jpg" || { echo "test_serve: served recover render differs from the CLI"; exit 1; }
+# 1.37: real lenses. /api/lenses is the engine's table; a lens and its
+# aperture are query parameters, by name, and the served picture is the CLI's
+curl -s "http://127.0.0.1:$PORT/api/lenses" | python3 -c "import sys, json; d = json.load(sys.stdin); assert len(d) >= 20 and any(l['id'] == 'rokkor-50' for l in d)" || { echo "test_serve: /api/lenses is not the lens table"; exit 1; }
+curl -s "http://127.0.0.1:$PORT/api/render?name=cat.jpg&camera=35mm-negative&film=none&max=0&glass=helios-44&aperture=4" -o "$TMP/lens.jpg"
+./polajuice apply "$TMP/dir/cat.jpg" -c 35mm-negative --no-film --glass helios-44 --aperture 4 -o "$TMP/lens_cli.jpg" >/dev/null 2>&1
+cmp -s "$TMP/lens.jpg" "$TMP/lens_cli.jpg" || { echo "test_serve: served lens render differs from the CLI"; exit 1; }
+./polajuice inspect "$TMP/lens.jpg" | grep -q '^glass=helios-44$' || { echo "test_serve: served recipe lacks the lens"; exit 1; }
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/api/render?name=cat.jpg&camera=35mm-negative&film=none&glass=nosuchlens" | grep -q '^4' || { echo "test_serve: an unknown lens was accepted"; exit 1; }
 # 1.35: red, green and blue are query parameters like any scene key
 curl -s "http://127.0.0.1:$PORT/api/render?name=cat.jpg&camera=35mm-negative&film=none&max=0&red=0.4&green=-0.2&blue=0.1" -o "$TMP/rgb.jpg"
 ./polajuice apply "$TMP/dir/cat.jpg" -c 35mm-negative --no-film --red 0.4 --green -0.2 --blue 0.1 -o "$TMP/rgb_cli.jpg" >/dev/null 2>&1

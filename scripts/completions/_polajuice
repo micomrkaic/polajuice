@@ -4,6 +4,7 @@
 # directory to fpath: fpath=(path/to/scripts/completions $fpath); compinit
 
 _polajuice_cameras() { local -a c; c=(${(f)"$(polajuice cameras 2>/dev/null | awk '/^[a-z0-9]/ {print $1}')"}); _describe 'camera' c; }
+_polajuice_lenses() { local -a l; l=(none ${(f)"$(polajuice lenses 2>/dev/null | awk '/^  [a-z]/ {print $1}')"}); _describe 'lens' l; }
 _polajuice_films() { local -a f; f=(${(f)"$(polajuice films 2>/dev/null | awk 'NF == 1 {print $1}')"}); _describe 'film' f; _files -g '*.cube'; }
 
 _polajuice_scene_opts=(
@@ -41,6 +42,8 @@ _polajuice_scene_opts=(
   '--tone4at[band 4 center, stops from middle gray (default 2)]:n:'
   '--tone4width[band 4 width in stops, 0.3..3 (default 1)]:n:'
   '--grainsize[how coarse the grain, 0.5..4 (1 the camera own)]:n:'
+  '--glass[take the picture through a real lens]:lens:_polajuice_lenses'
+  '--aperture[the f-number that lens is set to (0 wide open)]:f:(0 1.4 2 2.8 4 5.6 8 11 16 22)'
   '--distortion[barrel(+)/pincushion(-) correction, -0.3..0.3]:k:'
   '--devignette[lift the corners, stops 0..2]:stops:'
   '--rotate[straighten, degrees, -15..15]:degrees:'
@@ -72,7 +75,7 @@ _polajuice() {
   typeset -A opt_args
   _arguments -C '1:command:->cmd' '*::arg:->args'
   case $state in
-    cmd) _describe 'command' '(apply:render\ a\ photograph develop:straight\ print\ of\ a\ raw serve:the\ workspace\ page cameras:list\ cameras describe:one\ camera films:the\ film\ library inspect:what\ a\ file\ is lut:the\ look\ as\ a\ 3D\ LUT darktable:the\ look\ as\ a\ darktable\ style curves:what\ the\ look\ does\ to\ color,\ charted paths:where\ the\ assets\ are)' ;;
+    cmd) _describe 'command' '(apply:render\ a\ photograph develop:straight\ print\ of\ a\ raw serve:the\ workspace\ page cameras:list\ cameras describe:one\ camera films:the\ film\ library lenses:the\ real\ lenses\ --glass\ takes inspect:what\ a\ file\ is lut:the\ look\ as\ a\ 3D\ LUT darktable:the\ look\ as\ a\ darktable\ style curves:what\ the\ look\ does\ to\ color,\ charted paths:where\ the\ assets\ are)' ;;
     args)
       case $line[1] in
         apply) _arguments "${_polajuice_look_opts[@]}" "${_polajuice_scene_opts[@]}" \
@@ -89,6 +92,7 @@ _polajuice() {
         serve) _arguments '--port[port]:port:' '--web[page directory]:dir:_files -/' '1:folder:_files -/' ;;
         describe) _polajuice_cameras ;;
         films) _polajuice_films ;;
+        lenses) _polajuice_lenses ;;
         inspect) _files ;;
       esac ;;
   esac

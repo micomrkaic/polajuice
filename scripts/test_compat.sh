@@ -278,7 +278,7 @@ flags = set()
 for src in sys.argv[2:4]:
     flags |= set(re.findall(r'strcmp\(argv\[[^\]]*\], "(-[^"]*)"\)', open(src).read()))
 keys = re.findall(r'\{"([a-z0-9]+)", -?[0-9.]+f, -?[0-9.]+f, -?[0-9.]+f\}', open(sys.argv[4]).read())
-assert len(keys) >= 42, keys
+assert len(keys) >= 44, keys
 missing = [f for f in sorted(flags) if not re.search(r'(?<![\w-])' + re.escape(f) + r'(?![\w-])', text)]
 missing += ["--" + k for k in keys if not re.search(r'--' + k + r'(?![\w-])', text)]
 assert not missing, missing
@@ -550,6 +550,68 @@ done
 ./polajuice develop tests/raw/lossless14.nef -o "$LIB/q_dev.jpg" >/dev/null 2>&1
 [ "$(wc -c < "$LIB/q_dev30.jpg")" -lt "$(wc -c < "$LIB/q_dev.jpg")" ] || { echo "test_compat: develop --quality 30 is not smaller"; exit 1; }
 echo "quality: 92 is the default, size follows it, the recipe and a PNG do not care, develop takes it"
+
+# 1.37: real lenses. The table lists them and every one renders; none is
+# the default to the byte; a lens and its aperture change the picture and
+# ride in the recipe by name; a part of a name that fits one lens will do;
+# a name that fits none or several is refused; the picture is the same on
+# one thread as on all; a LUT carries the lens's cast and nothing else of it
+python3 - "$LIB/lens_in.ppm" <<'PY'
+import sys
+w, h = 96, 64
+with open(sys.argv[1], "wb") as f:
+    f.write(b"P6 %d %d 255\n" % (w, h))
+    f.write(bytes(v for y in range(h) for x in range(w)
+                  for v in ((x * 255 // (w - 1)), (y * 255 // (h - 1)), 255 if (x // 4 + y // 4) % 2 else 40)))
+PY
+LIN="$LIB/lens_in.ppm"
+./polajuice lenses > "$LIB/lenses.txt" || { echo "test_compat: 'polajuice lenses' failed"; exit 1; }
+LENSES=$(awk '/^  [a-z]/ {print $1}' "$LIB/lenses.txt")
+[ "$(echo "$LENSES" | wc -l)" -ge 20 ] || { echo "test_compat: fewer than 20 lenses listed"; exit 1; }
+PJ apply "$LIN" -c 35mm-negative --no-film -o "$LIB/l_def.png" >/dev/null 2>&1
+PJ apply "$LIN" -c 35mm-negative --no-film --glass none --aperture 0 -o "$LIB/l_none.png" >/dev/null 2>&1
+cmp -s "$LIB/l_def.png" "$LIB/l_none.png" || { echo "test_compat: --glass none is not the default"; exit 1; }
+PJ apply "$LIN" -c 35mm-negative --no-film --aperture 8 -o "$LIB/l_ap.png" >/dev/null 2>&1
+cmp -s "$LIB/l_def.png" "$LIB/l_ap.png" || { echo "test_compat: an aperture without a lens changed the picture"; exit 1; }
+for g in $LENSES; do
+    PJ apply "$LIN" -c 35mm-negative --no-film --glass "$g" -o "$LIB/l_$g.jpg" >/dev/null 2>&1 || { echo "test_compat: --glass $g failed"; exit 1; }
+    ./polajuice inspect "$LIB/l_$g.jpg" | grep -q "^glass=$g\$" || { echo "test_compat: recipe of --glass $g does not name it"; exit 1; }
+    ./polajuice lenses "$g" | grep -q -- "--glass $g)" || { echo "test_compat: 'lenses $g' does not describe it"; exit 1; }
+done
+PJ apply "$LIN" -c 35mm-negative --no-film --glass helios-44 -o "$LIB/l_open.png" >/dev/null 2>&1
+PJ apply "$LIN" -c 35mm-negative --no-film --glass helios-44 --aperture 8 -o "$LIB/l_f8.png" >/dev/null 2>&1
+cmp -s "$LIB/l_def.png" "$LIB/l_open.png" && { echo "test_compat: --glass helios-44 changed nothing"; exit 1; }
+cmp -s "$LIB/l_open.png" "$LIB/l_f8.png" && { echo "test_compat: --aperture 8 changed nothing"; exit 1; }
+PJ apply "$LIN" -c 35mm-negative --no-film --glass helios-44 --aperture 8 -o "$LIB/l_f8.jpg" >/dev/null 2>&1
+./polajuice inspect "$LIB/l_f8.jpg" | grep -q '^aperture=8$' || { echo "test_compat: recipe lacks the aperture"; exit 1; }
+PJ apply "$LIN" --recipe "$LIB/l_f8.jpg" -o "$LIB/l_replay.png" >/dev/null 2>&1
+cmp -s "$LIB/l_f8.png" "$LIB/l_replay.png" || { echo "test_compat: a lens recipe replays to other pixels"; exit 1; }
+PJ apply "$LIN" --recipe "$LIB/l_f8.jpg" --glass none -o "$LIB/l_off.png" >/dev/null 2>&1
+cmp -s "$LIB/l_def.png" "$LIB/l_off.png" || { echo "test_compat: --glass none after a recipe did not take the lens off"; exit 1; }
+PJ apply "$LIN" -c 35mm-negative --no-film --glass Rokkor -o "$LIB/l_part.jpg" >/dev/null 2>&1 || { echo "test_compat: a part of a lens's name was refused"; exit 1; }
+./polajuice inspect "$LIB/l_part.jpg" | grep -q '^glass=rokkor-50$' || { echo "test_compat: 'Rokkor' did not resolve to rokkor-50"; exit 1; }
+for bad in helios nosuchlens 50mm; do
+    if PJ apply "$LIN" -c 35mm-negative --no-film --glass $bad -o "$LIB/l_bad.jpg" > "$LIB/l_bad.txt" 2>&1; then echo "test_compat: --glass $bad was accepted"; exit 1; fi
+    grep -q "polajuice lenses" "$LIB/l_bad.txt" || { echo "test_compat: refusing --glass $bad does not say where the lenses are listed"; exit 1; }
+done
+PJ apply "$LIN" -c 35mm-negative --no-film --glass helios-44 --aperture 99 -o "$LIB/l_bad.jpg" >/dev/null 2>&1 && { echo "test_compat: --aperture 99 was accepted"; exit 1; }
+POLAJUICE_THREADS=1 POLAJUICE_FILMS="$LIB" ./polajuice apply "$LIN" -c 35mm-negative --no-film --glass helios-40 -o "$LIB/l_t1.png" >/dev/null 2>&1
+POLAJUICE_THREADS=5 POLAJUICE_FILMS="$LIB" ./polajuice apply "$LIN" -c 35mm-negative --no-film --glass helios-40 -o "$LIB/l_t5.png" >/dev/null 2>&1
+cmp -s "$LIB/l_t1.png" "$LIB/l_t5.png" || { echo "test_compat: a lens renders differently on one thread and on five"; exit 1; }
+./polajuice lenses helios-44 > "$LIB/lens_one.txt"
+grep -q '^    2 *-1\.67 *-0\.49 *38 *20 ' "$LIB/lens_one.txt" || { echo "test_compat: 'lenses helios-44' lacks its wide-open row"; cat "$LIB/lens_one.txt"; exit 1; }
+./polajuice lenses helios-44 --aperture 3.5 | grep -q '^    3\.5 ' || { echo "test_compat: 'lenses NAME --aperture F' does not show that stop"; exit 1; }
+./polajuice lenses kinon | grep -q 'no diaphragm' || { echo "test_compat: the projection lens is not said to have one aperture"; exit 1; }
+./polajuice lenses --json | python3 -c "import sys, json; d = json.load(sys.stdin); assert len(d) >= 20 and all(l['at'][0]['f'] == l['open'] for l in d)" || { echo "test_compat: 'lenses --json' is not the table"; exit 1; }
+./polajuice lenses nosuchlens >/dev/null 2>&1 && { echo "test_compat: 'lenses nosuchlens' succeeded"; exit 1; }
+PJ lut -c 35mm-negative --no-film -o "$LIB/l_plain.cube" >/dev/null 2>&1
+PJ lut -c 35mm-negative --no-film --glass takumar-50 -o "$LIB/l_tak.cube" >/dev/null 2>&1
+PJ lut -c 35mm-negative --no-film --glass nikkor-50 -o "$LIB/l_nik.cube" >/dev/null 2>&1
+cmp -s "$LIB/l_plain.cube" "$LIB/l_tak.cube" && { echo "test_compat: the LUT does not carry the Takumar's cast"; exit 1; }
+tail -n +6 "$LIB/l_plain.cube" > "$LIB/l_a.txt"; tail -n +6 "$LIB/l_nik.cube" > "$LIB/l_b.txt"
+cmp -s "$LIB/l_a.txt" "$LIB/l_b.txt" || { echo "test_compat: a lens without a cast changed the LUT"; exit 1; }
+./superjuice --help 2>&1 | grep -q -- "--glass" || { echo "test_compat: superjuice --help lacks --glass"; exit 1; }
+echo "real lenses: $(echo "$LENSES" | wc -l | tr -d ' ') listed and rendered, by name and by part of one, with an aperture; recipes replay; threads agree; a LUT keeps the cast"
 
 rm -f "$IN" "$OUT"
 echo "compatibility matrix tests passed (37 cells + override)"

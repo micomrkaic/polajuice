@@ -166,6 +166,19 @@ typedef struct {
     float radial_size; /* its radius as a fraction of the half-diagonal,
                     0.05..1; 0 means the default 0.35; the edge feathers
                     over the outer half of the radius */
+    float glass;    /* the lens the picture is taken through: its number in
+                    the table of real lenses (pj_glass_at), 1 the first,
+                    0 none - the camera's own lens. A float because it
+                    travels as a scene key; set it by name with
+                    pj_scene_set(o, "glass", "helios-44"). The lens puts
+                    its distortion, falloff, softness, glow, swirl, color
+                    fringes, veiling glare and cast into the picture,
+                    between the light and the film, and replaces the
+                    camera's own softness and vignette */
+    float aperture; /* the f-number that lens is set to; 0 is wide open.
+                    Held to what the lens has (a projection lens has one
+                    aperture). Stopping down clears the glow and the
+                    corners, as it does */
     float grain_amount; /* the grain's strength relative to the camera's
                     own, less one, so a zeroed struct is the camera's grain:
                     -1 none, 0 the camera's, +1 double (the grainamount key
@@ -418,6 +431,58 @@ bool pj_tone_curve(const char *preset, const PjRenderOptions *options, bool scen
 size_t pj_tone_curve_json(const char *preset, const PjRenderOptions *options, bool scene_linear,
                           char *out, size_t size, PjError *error);
 bool pj_grain_model_known(const char *name);
+
+/* Real lenses (src/core/glass.c): the table PjRenderOptions.glass counts
+ * into. */
+typedef struct {
+    const char *id;       /* what a recipe and --glass say: "rokkor-50" */
+    const char *name;     /* "Minolta MD Rokkor 50mm f/1.7" */
+    const char *kind;     /* "slr", "rangefinder", "toy", "cctv", "projector" */
+    const char *design;   /* the optical design, in a phrase */
+    const char *coating;  /* "uncoated", "single-coated", "multi-coated" */
+    const char *note;     /* what it looks like, in a line */
+    const char *basis;    /* where its figures come from */
+    float focal;          /* mm */
+    float f_open, f_min;  /* widest and smallest aperture; equal when the
+                             lens has no diaphragm */
+    float format_diag;    /* diagonal of the format it is described on, mm */
+    int elements, groups; /* 0 when not known */
+    char grade;           /* 'A' measured, 'B' measured in part, 'C' described */
+} PjGlassInfo;
+size_t pj_glass_count(void);
+const PjGlassInfo *pj_glass_at(size_t index0);     /* 0-based; NULL past the end */
+/* A lens by its id, or by any part of its id or name that only one lens
+ * has ("rokkor", "kinon"): its number, 1-based; 0 for NULL, "" and
+ * "none"; -1 when unknown or ambiguous. */
+int pj_glass_find(const char *name);
+const char *pj_glass_id(int index);                /* "none" for 0 */
+/* What the lens does at an aperture (0: wide open). */
+typedef struct {
+    float fnumber;            /* the aperture in effect */
+    float distortion;         /* corner displacement, fraction of the
+                                 half-diagonal; positive barrel */
+    float falloff, falloff_mid; /* stops lost at the corner, at half field */
+    float res_center, res_edge; /* lines/mm, diffraction included */
+    float sigma_center, sigma_edge; /* the blur, as a fraction of the diagonal */
+    float glow, glow_radius;  /* share of the light in the halo; its sigma
+                                 in half-diagonals */
+    float swirl;              /* tangential : radial blur at the edge */
+    float ca_red, ca_blue;    /* magnification against green, less one */
+    float loca;               /* extra blur of blue against green (red half) */
+    float veil;               /* veiling glare, share of the mean light */
+    float tint[3];            /* the cast, a gray's luminance held */
+    float circle;             /* image circle in half-diagonals, 0 covers */
+} PjGlassState;
+bool pj_glass_state(int index, float aperture, PjGlassState *out);
+/* The apertures to offer for a lens: its widest, then the full stops it
+ * has. Returns how many were written. */
+size_t pj_glass_stops(int index, float *stops, size_t max);
+/* The table as JSON, for a page's menu: [{"id","name","kind","design",
+ * "coating","note","focal","open","min","grade","distortion","at":[{"f",
+ * "falloff","center","edge","glow","swirl"},..]},..], "at" being what
+ * the lens does at each of its stops. Returns the length, 0 when the
+ * buffer is too small (32 kB is enough). */
+size_t pj_glass_json(char *out, size_t size);
 /* The deviation of unit-amount classic grain at a grain size in pixels
  * (1 at one pixel, falling to about three quarters as the noise is
  * spread over more of them): what holds the strength still when only the

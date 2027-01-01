@@ -44,6 +44,10 @@
 #                                   bands, as polajuice's --tone1 etc.
 #   GRAINSIZE   [1]                 how coarse: 1 the camera's own, 2 twice
 #                                   the size at the same strength (0.5..4)
+#   GLASS    []                    a real lens to take the film through, as
+#                                   polajuice's --glass (rokkor-50, helios-44,
+#                                   kinon-50 ...: 'polajuice lenses')
+#   APERTURE [0]                   its f-number; 0 is wide open
 #   MOTION   [1]                   gate weave / flicker scale: 0.5 steadier,
 #                                   2 = worn projector, 0 = tripod-locked
 #   SOUND    [stripe]              stripe = audiotard tape mangle;
@@ -78,7 +82,7 @@ SET_DEVELOP=${DEVELOP+x}; SET_CROP=${CROP+x}
 scene_args() {
     for k in TEMP TINT RED GREEN BLUE BLACK SHADOWS HIGHLIGHTS CONTRAST GRAD GRADANGLE GRADPOS RADIAL RADIALX RADIALY RADIALSIZE \
              DENOISE SHARPEN DISTORTION DEVIGNETTE ROTATE KEYSTONEV KEYSTONEH TRIMX TRIMY TRIMW TRIMH \
-             GRAINAMOUNT GRAINSIZE \
+             GRAINAMOUNT GRAINSIZE GLASS APERTURE \
              TONE1 TONE1AT TONE1WIDTH TONE2 TONE2AT TONE2WIDTH TONE3 TONE3AT TONE3WIDTH TONE4 TONE4AT TONE4WIDTH; do
         eval "v=\${$k+x}"
         if [ -n "$v" ]; then

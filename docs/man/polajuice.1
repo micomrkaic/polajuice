@@ -59,6 +59,12 @@ polajuice \- photographic process emulator: cameras, film stocks, prints
 .B polajuice films
 .RI [ NAME ]
 .br
+.B polajuice lenses
+.RI [ NAME ]
+.RB [ \-\-aperture
+.IR F ]
+.RB [ \-\-json ]
+.br
 .B polajuice inspect
 .I INPUT
 .br
@@ -191,6 +197,23 @@ One camera in detail.
 .BI films " " [ NAME ]
 List the film library (and print stocks), optionally filtered by a
 substring.
+.TP
+.BI lenses " " [ NAME ]
+List the real lenses
+.B \-\-glass
+takes, by kind, each with its apertures and a letter for how much of it
+is measured (A: its distortion, falloff, color fringes and resolution;
+B: some of them; C: none, described from published accounts). With a
+name, or a part of one that fits a single lens, show that lens: its
+design, what it does at any aperture (distortion, color fringes,
+veiling glare, cast) and a table stop by stop (falloff at the corners
+and at half field, lines per millimetre in the center and at the edge,
+glow, swirl), and where the figures come from.
+.B \-\-aperture
+.I F
+adds that stop to the table;
+.B \-\-json
+prints the whole table for a program.
 .TP
 .BI inspect " INPUT"
 Show what a file is: dimensions, the raw's model, crop and matrix, and
@@ -386,6 +409,52 @@ prints the resulting tone curve and says when a band was held. On the
 page of
 .B polajuice serve
 the bands are handles on the curve.
+.SS A real lens
+Between the light and the film. A named lens takes the place of the
+camera's own: the camera's softness and vignette go, the format's
+resolving power and everything the film does stay.
+.TP
+.BI \-\-glass " NAME"
+Take the picture through a real lens:
+.BR rokkor\-50 ,
+.BR helios\-44 ,
+.BR takumar\-50 ,
+.BR fujian\-35 ,
+.B kinon\-50
+and the rest of
+.BR "polajuice lenses" .
+Any part of a lens's id or name that fits only one lens will do
+.RB ( rokkor ,
+.BR kinon );
+.B none
+(default) is no lens. The lens brings its distortion, its falloff
+toward the corners (at the depth and with the shape measured at each
+aperture), its softness, less in the center than at the edge, the glow
+of spherical aberration, the swirl of astigmatism and field curvature,
+red and blue fringes, veiling glare, its color cast, and for a lens
+used on a larger format than it was made for, the end of its image
+circle. The figures are measured where measurements exist (the Lensfun
+database, factory specifications) and described from published tests
+and the optical design where they do not;
+.B polajuice lenses
+.I NAME
+says which, and
+.I docs/PRESET_SOURCES.md
+has the table. A lens is described on the format it is used on and the
+picture is taken to be that whole frame. A photograph already taken has
+no depth, so depth of field and the shape of out-of-focus highlights
+are not emulated: only what the lens does to a flat subject.
+.B \-\-strength
+scales the lens with the rest of the look. A LUT or a darktable style
+made from a look carries the lens's cast and nothing else of it.
+.TP
+.BI \-\-aperture " F"
+The f-number the lens is set to, such as 2.8 or 8; 0 (default) is wide
+open. Held to the apertures the lens has; a projection lens has one.
+Stopping down clears the corners and the glow, sharpens the edge, and
+past the best aperture diffraction softens the picture again. Without
+.B \-\-glass
+it does nothing.
 .SS Lens and framing
 Applied to the input before everything else, in one resampling.
 .TP
@@ -545,6 +614,19 @@ window rebuilt, the cat's face lit a stop:
 .PP
 .nf
     polajuice apply DSC_0042.NEF \-c 35mm\-negative \-\-lens auto \-\-recover 1 \-\-radial 1 \-\-radialx 0.1 \-\-radialsize 0.3
+.fi
+.PP
+Tri-X through a Helios wide open, then the same stopped down to f/8:
+.PP
+.nf
+    polajuice apply photo.jpg \-c bw\-35 \-\-glass helios\-44 \-o swirl.jpg
+    polajuice apply photo.jpg \-c bw\-35 \-\-glass helios\-44 \-\-aperture 8 \-o clean.jpg
+.fi
+.PP
+What a lens does, stop by stop:
+.PP
+.nf
+    polajuice lenses rokkor
 .fi
 .PP
 Replay a render on another file, two stops of grad ND added:

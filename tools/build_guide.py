@@ -512,7 +512,7 @@ def diagram_pipeline():
     groups = [
         ("1  The frame", ["read: JPEG, PNG, raw…", "denoise, sharpen", "straighten, keystone", "distortion, corners", "trim, frame shape"]),
         ("2  The scene", ["white balance", "grad, radial filter", "exposure (--ev)", "tone equalizer; black,", "shadows, contrast; filter"]),
-        ("3  The camera", ["flash", "lens softness", "vignette", "halation"]),
+        ("3  The camera", ["flash", "its lens: softness", "and vignette, or a", "real lens (--glass)", "halation"]),
         ("4  The film", ["color and tone:", "the film stock (-f),", "or built-in color", "edge effects", "silver grain"]),
         ("5  The darkroom", ["print stock", "push, pull, cross", "age", "classic grain", "instant-print border"]),
     ]
@@ -790,6 +790,14 @@ def check_guide(md, produced):
     for cam in re.findall(r"^(\S+) ", r.stdout, flags=re.M):
         if "`%s`" % cam not in md and cam not in md:
             problems.append("camera %s is not in the guide" % cam)
+    # and every real lens
+    r = subprocess.run([POLAJUICE, "lenses"], stdout=subprocess.PIPE, text=True)
+    lenses = re.findall(r"^  ([a-z][a-z0-9-]*) ", r.stdout, flags=re.M)
+    if len(lenses) < 20:
+        problems.append("'polajuice lenses' lists fewer than 20 lenses")
+    for lens in lenses:
+        if "`%s`" % lens not in md:
+            problems.append("lens %s is not in the guide" % lens)
     # every picture is a photo, a diagram, or the output of a command in the guide
     outputs = {o for _, o in produced if o}
     for ref in image_refs(md):

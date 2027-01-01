@@ -1,0 +1,92 @@
+1.37.0: real lenses
+
+--glass NAME takes the picture through a real lens, and --aperture F
+sets its f-number (0, the default, is wide open). Twenty lenses:
+
+  SLR          Minolta MD Rokkor 50/1.7, Helios-44-2, Helios-40-2,
+               Super-Takumar 50/1.4 (yellowed), Nikkor 50/1.4 AI-S, Canon
+               FD 50/1.4 S.S.C., Jena Tessar 50/2.8, Industar-50-2,
+               Industar-61 L/Z, Domiplan, Mir-1B
+  rangefinder  Summicron-M 50/2, Jupiter-8, Jupiter-3
+  toy          the Holga's plastic meniscus
+  television   Fujian 35/1.7 on APS-C, Fujian 25/1.4 on Micro Four Thirds
+  projection   Meyer Kinon Superior 50/1.6 (a Petzval), Meopta Meostigmat
+               50/1.3, Pentacon AV 80/2.8 - none with a diaphragm
+
+'polajuice lenses' lists them; 'polajuice lenses NAME' shows one stop by
+stop. Any part of a name that fits one lens will do (--glass rokkor).
+
+What a lens brings (src/core/glass.c has the table, apply_glass() in
+pipeline.c the stage, between the light and the film):
+
+  distortion   barrel or pincushion, the corner kept on the frame
+  falloff      stops lost at the corner and at half field, per aperture:
+               two figures a point, so the shape is right as well as the
+               depth - wide open it spreads, a stop down it is in the
+               corners
+  softness     a gaussian that widens from center to edge, from the
+               lens's lines per millimetre; diffraction adds at f/16
+  glow         the halo of spherical aberration, gone with the cube of
+               the aperture
+  swirl        tangential smear toward the edge (astigmatism and field
+               curvature): seven taps along the arc about the center
+  fringes      red and blue magnified against green; blue focusing wider
+               than green wide open
+  veil         veiling glare from the construction: every pair of
+               air-glass surfaces returns R^2 (bare 4.5%, single-coated
+               1.4%, multi-coated 0.4%), on what the barrel scatters
+  cast         the glass's own color; a gray's luminance held
+  circle       where the image ends, for a lens on too large a format
+
+The blur is different at every pixel and for every channel, so it is
+made from levels: the frame is blurred in steps of known variance and a
+pixel takes the two levels its own variance lies between. Wide blurs are
+made at a half, a quarter or an eighth of the size and brought back.
+A 24-megapixel frame takes about twice as long through a lens as
+without one.
+
+Where the figures come from, which is the point of the thing. Each lens
+carries a grade. A: distortion, falloff and color fringes measured on
+the lens's own format (the Lensfun database's calibrations, reduced to
+the one number a test chart would give - the Minolta AF 50/1.7 comes out
+at -0.28% where LensTip measured -0.30%) and resolution from the factory
+specification (Fotokinotehnika, 1981). B: some of that. C: none - the
+television and projection lenses mostly, described from published
+accounts and the optical design. Glow, swirl and axial color are set by
+judgment for every lens and said to be. docs/PRESET_SOURCES.md has the
+table lens by lens, with how each calibration became a number.
+
+What it is not. A photograph already taken has no depth, so depth of
+field and the shape of out-of-focus highlights are not emulated: this
+is what a lens does to a flat subject. A lens is described on one format
+(its own, or for a TV lens the larger one people put it on) and the
+picture is taken to be that whole frame. The named lens takes the place
+of the camera's own softness and vignette; the format's resolving power
+and the film are as before.
+
+Everywhere: glass and aperture are scene keys 43 and 44, so recipes
+carry them (glass=helios-44, by name - the one key that is a name),
+superjuice and super8ify.sh take them (GLASS=, APERTURE=), 'polajuice
+serve' has /api/lenses and takes them as query parameters, and the wasm
+has a 'lenses' command. The page has a Real lens group: the lenses in a
+menu by kind, the aperture as that lens's stops, a line saying what the
+lens does at that stop, and two new brackets - the aperture stop by
+stop, and all twenty lenses as a contact sheet. Undo covers it. A LUT or
+a darktable style made from a look carries the lens's cast and nothing
+else of it. --strength scales the lens with the rest of the look.
+
+Documentation: README (A real lens), the guide (section 6.16, with seven
+new pictures and the table of lenses; the pipeline diagram; glossary),
+--help, the three man pages, RECIPES.md, bash and zsh completion.
+'make check' now also requires every lens to be named in the guide.
+
+Tests: the table's soundness; a flat gray through the Nikkor arriving at
+the corner at the figure its falloff states, to 1%; barrel and
+pincushion bending a line their own ways by the amount expected; the
+Petzval's edge against its center; the Helios at f/2 against f/8; cast,
+veil and image circle; recipes replaying to the same pixels; one thread
+against five; the served render against the CLI's to the byte; the page
+in the stand-in DOM and in Chromium.
+
+Nothing was committed outside this tarball since 1.36.0: the repository
+and that tarball were the same tree.

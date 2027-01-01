@@ -332,6 +332,119 @@ maximum apertures: LensSpecification, or Nikon's unencrypted lens tag
 0x84), which needs no serial-number decryption; a manual lens records
 none and gets no profile. They are a starting point for the sliders.
 
+## Real lenses (1.37.0)
+
+`--glass NAME` takes the picture through a real lens; `src/core/glass.c`
+holds the table and `apply_glass()` in `src/core/pipeline.c` the stage.
+This is the opposite direction from the lens profiles above: those take a
+lens's faults out of a raw file, these put a chosen lens's faults in.
+
+### What is measured, what is stated by the maker, and what is not
+
+Each lens carries a grade, shown by `polajuice lenses`:
+
+- **A** - distortion, falloff and lateral color measured on the lens's own
+  format, and the resolution from the maker's specification.
+- **B** - some of those measured; the rest from published tests of the
+  lens or of its design.
+- **C** - no bench data found: the figures follow published descriptions
+  and what the optical design does.
+
+Three kinds of figure are in the table and it matters which is which:
+
+1. **Measured** (distortion, falloff by aperture, lateral color): from the
+   Lensfun database's calibrations, which are fitted to photographs taken
+   with one copy of the lens. <https://github.com/lensfun/lensfun>
+   (`data/db/*.xml`; the database is CC BY-SA 3.0, and these figures are
+   derived from it).
+2. **Maker's** (center and edge resolution of the Soviet lenses, in lines
+   per millimetre): the factory specification, as collected from
+   *Fotokinotehnika* (1981) at <https://esp.iki.fi/soviet-lenses.html> and
+   for the Helios-44-2 and Industar-61 L/Z at
+   <https://allphotolenses.com/lenses/item/c_133.html> and
+   <https://allphotolenses.com/lenses/item/c_343.html>. The sources do not
+   say at what aperture or on what film; they are taken as wide open, which
+   is how such specifications were written.
+3. **Set by judgment** (glow, swirl, axial color, and the resolution of the
+   lenses with no maker's figure): chosen to agree with what published
+   tests and sample pictures show, on the same scale as the maker's
+   figures. They are not measurements and are the first thing to correct
+   when a bench figure turns up.
+
+### How a calibration becomes one number
+
+- **Distortion.** Lensfun stores a polynomial in the radius. It is reduced
+  to what a test chart reports - how far a line along the long edge bends,
+  the corner against the middle of the edge (`f(corner)/f(edge) - 1`) - and
+  that to the corner's displacement as a fraction of the half-diagonal for
+  a pure third-order lens (`k = -TV / 0.692` on a 3:2 frame). The check:
+  the Minolta AF 50mm f/1.7 gives -0.28% this way and LensTip measured
+  -0.30% on the same format
+  (<https://www.lenstip.com/121.6-article-A_history_of_Sony_Alpha_-_Minolta_AF_50_mm_f_1.7_versus_Sony_DT_50_mm_f_1.8_SAM_Distortion.html>).
+  A calibration made on a smaller sensor than the lens's format is carried
+  outward with the square of the crop factor.
+- **Falloff.** Lensfun's vignetting polynomial gives the loss at the corner
+  and at half field for each calibrated aperture; both are kept, so the
+  shape is right (wide open the loss spreads across the frame; a stop down
+  it has retreated to the corners). The stage uses
+  `stops(r) = a r^2 + b r^4` through those two points and interpolates
+  between apertures along the stops. Only full-frame calibrations are used
+  as they stand: the same lens calibrated on APS-C cannot be extended to
+  the corners of the full frame by its polynomial (the Helios-44M-4 reads
+  0.75 stops at the APS-C corner and 1.73 at the full-frame corner; the
+  polynomial fitted on APS-C would predict 0.70).
+- **Lateral color.** Lensfun's red and blue magnifications against green,
+  with the cubic term folded in at the corner.
+- **Resolution to blur.** A lens resolving R lines/mm is taken as a
+  gaussian whose contrast has fallen to a tenth at R: sigma = 0.34 / R mm.
+  Diffraction, 0.42 x 0.55 um x f-number, adds in quadrature. Between wide
+  open and the best aperture the resolution rises with the square root of
+  the stops closed, since most of the gain comes in the first stop.
+- **Veiling glare.** From the construction: each pair of air-glass
+  surfaces returns R^2 of the light to the film, with R = 4.5% for bare
+  glass, 1.4% for a single coating and 0.4% for a multi-coating, added to
+  what the barrel scatters (4%, 1.5%, 0.5%). Six elements in four groups,
+  single-coated: 28 pairs x 0.0002 + 0.015 = 2.0%. The TV lenses are set
+  higher, as their reviews describe.
+- **Glow** falls with the cube of the aperture, **axial color** with its
+  square, **swirl** in proportion.
+
+### Lens by lens
+
+| Lens (`--glass`) | Grade | Measured | From elsewhere |
+| --- | --- | --- | --- |
+| `rokkor-50` Minolta MD Rokkor 50mm f/1.7 | B | distortion, lateral color and APS-C falloff of the Minolta AF 50mm f/1.7, the same 6-element, 5-group formula (Lensfun `slr-konica-minolta.xml`) | full-frame falloff: the APS-C 0.76 stops scaled by the 2.3 the Helios shows between the two formats; 6 elements in 5 groups, multi-coated (<https://minolta.su/minolta-md-50mm-f1-7/>, <https://kenrockwell.com/minolta/5017.htm>); resolution set by judgment |
+| `helios-44` Helios-44-2 58mm f/2 | A | distortion, falloff at f/2 to f/16, lateral color, full frame (Lensfun `slr-ussr.xml`, Helios-44) | 38/20 lines/mm (allphotolenses); field curvature "quite high", axial color "massive" at f/2, 1.7 EV of falloff at f/2 agreeing with Lensfun's 1.67 (<https://opticallimits.com/vintage/vintage-lens-test-helios-44m-4-58mm-f-2/>) |
+| `helios-40` Helios-40-2 85mm f/1.5 | A | distortion, falloff at f/1.5 to f/22, lateral color, full frame (Lensfun) | 32/16 lines/mm (Fotokinotehnika) |
+| `takumar-50` Super-Takumar 50mm f/1.4 | B | distortion and lateral color (Lensfun `slr-pentax.xml`, Super-Takumar); falloff of the SMC Takumar 50mm f/1.4, full frame | the yellow cast of a browned thorium element, up to a stop and more of light lost in bad copies (<https://fstoppers.com/historical/why-your-vintage-lens-might-be-radioactive-717878>); the cast's depth and the resolution set by judgment |
+| `nikkor-50` Nikkor 50mm f/1.4 AI-S | B | distortion, falloff at f/1.4 to f/4, lateral color, full frame (Lensfun `slr-nikon.xml`) | resolution set by judgment |
+| `canon-fd-50` Canon FD 50mm f/1.4 S.S.C. | B | distortion, falloff at f/1.4 to f/5.6, lateral color, full frame (Lensfun `slr-canon.xml`) | resolution set by judgment |
+| `tessar-50` Carl Zeiss Jena Tessar 50mm f/2.8 | B | distortion, lateral color, full frame (Lensfun `slr-zeiss.xml`) | falloff after the Industar-61, the same design at the same speed; resolution set by judgment |
+| `industar-50` Industar-50-2 50mm f/3.5 | A | distortion, falloff at f/3.5 to f/8, lateral color, full frame (Lensfun) | 57/26 lines/mm (Fotokinotehnika) |
+| `industar-61` Industar-61 L/Z 50mm f/2.8 | A | distortion, falloff at f/2.8 to f/8, lateral color, full frame (Lensfun `misc.xml`) | 42/30 lines/mm (allphotolenses) |
+| `domiplan` Meyer-Optik Domiplan 50mm f/2.8 | B | distortion, lateral color, full frame (Lensfun `misc.xml`) | a triplet at f/2.8: center adequate, contrast low, corners poor, good by f/8 (<https://phillipreeve.net/blog/review-ttartisan-100mm-f-2-8-a-modern-and-affordable-trioplan>) |
+| `mir-1` Mir-1B 37mm f/2.8 | A | distortion, falloff at f/2.8 to f/8, lateral color, full frame (Lensfun) | 55/35 lines/mm (Fotokinotehnika, Mir-1) |
+| `summicron-50` Leica Summicron-M 50mm f/2 | B | distortion, lateral color, full frame (Lensfun `rf-leica.xml`) | falloff and resolution set by judgment, as a well-corrected f/2 Gauss |
+| `jupiter-8` Jupiter-8 50mm f/2 | B | - | 30/14 lines/mm (Fotokinotehnika); the rest from the Sonnar design (six elements in three groups: few surfaces, so little veiling glare) |
+| `jupiter-3` Jupiter-3 50mm f/1.5 | B | - | 30/14 lines/mm (Fotokinotehnika); the rest from the Sonnar design |
+| `holga` Holga 60mm f/8 | C | - | a single plastic meniscus marked f/8 that works near f/13, on 56 x 56 mm film (<https://en.wikipedia.org/wiki/Holga>); everything else from what one uncorrected element does |
+| `fujian-35` Fujian 35mm f/1.7 | B | distortion and lateral color on Micro Four Thirds (Lensfun `misc.xml`, Fujian 35mm f/1.7), carried to APS-C | made for a 2/3-inch tube with an 11 mm image circle (<https://forum.mflenses.com/fujian-35mm-f-1-6-c-mount-for-aps-c-t77426,start,25.html>); "very extreme" field curvature, a small sharp center, low fringing (<https://lensporn.blogspot.com/2011/12/review-fujian-35mm-f17-c-mount-cctv.html>); corners one to three stops down (<https://www.dpreview.com/forums/post/41562775>) |
+| `fujian-25` Fujian 25mm f/1.4 | C | - | made for a 1/2-inch sensor; heavy vignetting in the corners of Micro Four Thirds, heavy veiling flare, high field curvature (<https://lenscraze.blogspot.com/2013/12/tv-lens-25-mm-114-aka-fujian-c-mount.html>, <https://allphotolenses.com/lenses/item/c_1899.html>) |
+| `kinon-50` Meyer Kinon Superior 50mm f/1.6 | C | - | a projector's Petzval: no diaphragm, sharp in the center only, no sharp edges over the full image circle, not quite covering the full frame at infinity (<https://phillipreeve.net/blog/projector-lenses-reviving-the-joy-of-old-petzval-lenses-guest-article/>, <https://www.35mmc.com/05/08/2026/projector-lenses-my-drug-of-choice/>) |
+| `meostigmat-50` Meopta Meostigmat 50mm f/1.3 | C | - | a cinema projection lens, not a Petzval, that "virtually covers" the full frame and is soft off-center (the same phillipreeve.net article) |
+| `pentacon-av-80` Pentacon AV 80mm f/2.8 | C | - | a slide projector's Cooke triplet without a diaphragm; reasonable sharpness, glow on light parts, soap-bubble highlights (the 35mmc article; <https://allphotolenses.com/lenses/item/c_4130.html>) |
+
+### What is not emulated
+
+A photograph already taken has no depth. Depth of field, the shape of
+out-of-focus highlights (soap bubbles, cat's eyes, the swirl of a
+*background*) and focus breathing are therefore not here. What a lens does
+to a flat subject is: the swirl that remains is the tangential smear of
+astigmatism and field curvature toward the edge of the frame. Flare
+*ghosts* (the images of the aperture opposite a light source) are not
+drawn; the veil is. Each lens is described on one format, and the picture
+is taken to be that whole frame.
+
 ## Highlight reconstruction (1.27.0)
 
 The raw door clipped every sensor channel at white (dcraw's default),

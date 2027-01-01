@@ -1052,7 +1052,7 @@ int main(void)
             assert(pj_scene_set(&t, "gradangle", "270") && t.grad_angle == 270.0f);
             assert(!pj_scene_set(&t, "temp", "3") && !pj_scene_set(&t, "grad", "-1") && !pj_scene_set(&t, "black", "x"));
             assert(pj_scene_get(&t, "temp") == 0.5f);
-            size_t nk = 0; assert(pj_scene_keys(&nk) && nk == 42);
+            size_t nk = 0; assert(pj_scene_keys(&nk) && nk == 44);
             char text[2048];
             pj_recipe_format("35mm-negative", "none", NULL, &t, text, sizeof text);
             assert(strstr(text, "\ntemp=0.5\n") && strstr(text, "\ngradangle=270\n") && strstr(text, "\ngrad=0\n"));
@@ -1255,7 +1255,7 @@ int main(void)
             assert(pj_scene_set(&t, "rotate", "-3.5") && t.rotate == -3.5f);
             assert(pj_scene_set(&t, "trimw", "0.5") && t.trim_w == 0.5f);
             assert(!pj_scene_set(&t, "rotate", "20") && !pj_scene_set(&t, "distortion", "0.5"));
-            size_t nk = 0; pj_scene_keys(&nk); assert(nk == 42);
+            size_t nk = 0; pj_scene_keys(&nk); assert(nk == 44);
             char text[2048];
             pj_recipe_format("35mm-negative", "none", NULL, &t, text, sizeof text);
             assert(strstr(text, "\nrotate=-3.5\n") && strstr(text, "\ntrimw=0.5\n") && strstr(text, "\ndenoise=0\n"));
@@ -1627,6 +1627,295 @@ int main(void)
         }
         pj_image_free(wide);
         pj_image_free(card);
+    }
+
+    /* 1.37: real lenses. The table is sound; a lens's falloff arrives at
+     * the corner as its figures say; barrel and pincushion bend a line
+     * their own ways; the edge is softer than the center and sharpens
+     * stopped down; the cast, the veil and the image circle are there;
+     * and the keys travel by name. */
+    {
+        assert(pj_glass_count() >= 20);
+        for (size_t i = 0; i < pj_glass_count(); ++i) {
+            const PjGlassInfo *g = pj_glass_at(i);
+            assert(g && g->id && g->name && g->note && g->basis && g->design && g->coating);
+            assert(pj_glass_find(g->id) == (int)i + 1 && !strcmp(pj_glass_id((int)i + 1), g->id));
+            assert(g->f_open > 0.9f && g->f_open <= g->f_min && g->focal > 5.0f && g->format_diag > 10.0f);
+            assert(g->grade == 'A' || g->grade == 'B' || g->grade == 'C');
+            for (size_t j = 0; j < i; ++j) assert(strcmp(pj_glass_at(j)->id, g->id));
+            PjGlassState open, closed;
+            assert(pj_glass_state((int)i + 1, 0.0f, &open) && pj_glass_state((int)i + 1, 8.0f, &closed));
+            assert(open.fnumber == g->f_open && closed.fnumber >= g->f_open && closed.fnumber <= g->f_min);
+            assert(open.falloff >= closed.falloff - 1e-4f && closed.falloff > 0.0f && open.falloff < 4.0f);
+            assert(open.falloff_mid <= open.falloff * 0.5f);
+            assert(open.res_center >= open.res_edge && closed.res_edge >= open.res_edge - 1e-3f);
+            assert(open.sigma_edge >= open.sigma_center && open.sigma_center > 0.0f);
+            assert(open.glow >= closed.glow && open.glow < 0.5f && open.swirl >= closed.swirl && closed.swirl >= 1.0f);
+            assert(open.veil > 0.0f && open.veil < 0.1f && fabsf(open.distortion) < 0.1f);
+            /* the cast keeps a gray's luminance */
+            assert(fabsf(0.2126f * open.tint[0] + 0.7152f * open.tint[1] + 0.0722f * open.tint[2] - 1.0f) < 1e-4f);
+            if (g->f_min == g->f_open) assert(closed.falloff == open.falloff && closed.glow == open.glow);
+            float stops[12];
+            size_t ns = pj_glass_stops((int)i + 1, stops, 12);
+            assert(ns >= 1 && stops[0] == g->f_open && stops[ns - 1] <= g->f_min * 1.01f);
+            for (size_t k = 1; k < ns; ++k) assert(stops[k] > stops[k - 1]);
+        }
+        assert(pj_glass_at(pj_glass_count()) == NULL && !pj_glass_state(0, 0.0f, &(PjGlassState){0}));
+        assert(pj_glass_find(NULL) == 0 && pj_glass_find("") == 0 && pj_glass_find("none") == 0);
+        assert(pj_glass_find("rokkor") == pj_glass_find("rokkor-50") && pj_glass_find("rokkor-50") > 0);
+        assert(pj_glass_find("Kinon") == pj_glass_find("kinon-50"));
+        assert(pj_glass_find("helios") == -1 && pj_glass_find("nosuchlens") == -1);
+        assert(!strcmp(pj_glass_id(0), "none"));
+        {
+            /* stopping down is a ramp, not a switch: f/2.8 lies between */
+            PjGlassState a, b, c;
+            int h = pj_glass_find("helios-44");
+            pj_glass_state(h, 2.0f, &a); pj_glass_state(h, 2.8f, &b); pj_glass_state(h, 16.0f, &c);
+            assert(a.falloff > b.falloff && b.falloff > c.falloff && a.res_edge < b.res_edge);
+            assert(fabsf(a.falloff - 1.67f) < 0.01f && fabsf(a.res_center - 38.0f) < 0.6f && fabsf(a.res_edge - 20.0f) < 0.2f);
+            /* diffraction: f/16 resolves less than f/8 */
+            pj_glass_state(h, 8.0f, &b);
+            assert(c.res_center < b.res_center);
+            static char json[65536];
+            size_t len = pj_glass_json(json, sizeof json);
+            assert(len > 2000 && json[0] == '[' && json[len - 1] == ']' && strstr(json, "\"id\":\"rokkor-50\"") && strstr(json, "\"at\":[{\"f\":1.7,"));
+            char tiny[64];
+            assert(pj_glass_json(tiny, sizeof tiny) == 0);
+        }
+        /* the keys */
+        {
+            PjRenderOptions t = {0};
+            assert(pj_scene_is_key("glass") && pj_scene_is_key("aperture"));
+            assert(pj_scene_set(&t, "glass", "helios-44") && t.glass == (float)pj_glass_find("helios-44"));
+            assert(pj_scene_set(&t, "aperture", "2.8") && t.aperture == 2.8f);
+            char text[2400];
+            pj_recipe_format("35mm-negative", "none", NULL, &t, text, sizeof text);
+            assert(strstr(text, "\nglass=helios-44\n") && strstr(text, "\naperture=2.8\n"));
+            /* by number too (how a recipe in memory carries it), and a part of a name */
+            char num[16];
+            snprintf(num, sizeof num, "%d", pj_glass_find("kinon-50"));
+            assert(pj_scene_set(&t, "glass", num) && t.glass == (float)pj_glass_find("kinon-50"));
+            assert(pj_scene_set(&t, "glass", "takumar") && t.glass == (float)pj_glass_find("takumar-50"));
+            assert(!pj_scene_set(&t, "glass", "helios") && !pj_scene_set(&t, "glass", "99") && !pj_scene_set(&t, "glass", "1.5"));
+            assert(!pj_scene_set(&t, "glass", "-1") && !pj_scene_set(&t, "aperture", "-1") && !pj_scene_set(&t, "aperture", "64"));
+            assert(t.glass == (float)pj_glass_find("takumar-50"));
+            assert(pj_scene_set(&t, "glass", "none") && t.glass == 0.0f);
+            pj_recipe_format("35mm-negative", "none", NULL, &t, text, sizeof text);
+            assert(strstr(text, "\nglass=none\n"));
+        }
+        const size_t W = 300, H = 200;
+        PjRenderOptions base = {.seed = 1, .strength = 1.0f, .color_lut = identity, .film_process = "negative",
+                                .grain_amount = -1.0f, .halation = PJ_HALATION_OFF, .crop = PJ_CROP_FULL};
+        PjImage *gray = pj_image_new(W, H, &error);
+        assert(gray);
+        /* falloff, to the figure: a flat gray through the Nikkor, against a
+         * flat gray of what the corner should have received, no lens */
+        {
+            int nk = pj_glass_find("nikkor-50");
+            float aps[2] = {0.0f, 4.0f};
+            for (int a = 0; a < 2; ++a) {
+                PjGlassState st;
+                assert(pj_glass_state(nk, aps[a], &st));
+                const float v = 0.30f;
+                fill_uniform(gray, v);
+                PjRenderOptions o = base; o.glass = (float)nk; o.aperture = aps[a];
+                PjImage *lens = pj_render(gray, "35mm-negative", &o, &error); assert(lens);
+                /* the corner pixel's own radius */
+                double dx = 0.5 - 0.5 * (double)W, dy = 0.5 - 0.5 * (double)H;
+                double r2 = (dx * dx + dy * dy) / (0.25 * ((double)W * W + (double)H * H));
+                float fb = (4.0f * st.falloff - 16.0f * st.falloff_mid) / 3.0f;
+                if (fb < -0.5f * st.falloff) fb = -0.5f * st.falloff;
+                float stops = (st.falloff - fb) * (float)r2 + fb * (float)(r2 * r2);
+                assert(stops > 0.9f * st.falloff && stops <= st.falloff);
+                fill_uniform(gray, v * (exp2f(-stops) + st.veil) / (1.0f + st.veil));
+                PjImage *want = pj_render(gray, "35mm-negative", &base, &error); assert(want);
+                float got = luma_at(lens, 0, 0), ref = luma_at(want, W / 2, H / 2);
+                assert(fabsf(got - ref) < 0.01f * ref + 1e-4f);
+                /* and the center is the center of no lens at all */
+                fill_uniform(gray, v);
+                PjImage *plain = pj_render(gray, "35mm-negative", &base, &error); assert(plain);
+                assert(fabsf(luma_at(lens, W / 2, H / 2) - luma_at(plain, W / 2, H / 2)) < 0.004f * luma_at(plain, W / 2, H / 2));
+                /* half field: what the second figure says */
+                if (a == 0) {
+                    /* r = 0.5 along the long axis */
+                    size_t hx = (size_t)lrint(0.5 * (double)W + 0.5 * 0.5 * sqrt((double)W * W + (double)H * H) * 0.5);
+                    float mid = luma_at(lens, hx, H / 2), ctr = luma_at(lens, W / 2, H / 2);
+                    assert(mid < ctr && mid > luma_at(lens, 0, 0));
+                }
+                pj_image_free(plain);
+                pj_image_free(want);
+                pj_image_free(lens);
+            }
+            /* wide open is darker in the corner than f/4, and that than none */
+            fill_uniform(gray, 0.3f);
+            PjRenderOptions o = base; o.glass = (float)nk;
+            PjImage *open = pj_render(gray, "35mm-negative", &o, &error);
+            o.aperture = 4.0f;
+            PjImage *closed = pj_render(gray, "35mm-negative", &o, &error);
+            assert(open && closed && luma_at(open, 0, 0) < 0.5f * luma_at(closed, 0, 0));
+            /* strength 0 leaves the lens off, half is in between */
+            o.aperture = 0.0f; o.strength = 0.5f;
+            PjImage *half = pj_render(gray, "35mm-negative", &o, &error);
+            assert(half && luma_at(half, 0, 0) > luma_at(open, 0, 0) * 1.5f);
+            pj_image_free(half);
+            pj_image_free(closed);
+            pj_image_free(open);
+        }
+        /* the cast: the yellowed Takumar takes blue out of a gray; the
+         * Nikkor leaves it; the cast survives in a look reduced to color */
+        {
+            fill_uniform(gray, 0.3f);
+            PjRenderOptions o = base;
+            PjImage *plain = pj_render(gray, "35mm-negative", &o, &error);
+            o.glass = (float)pj_glass_find("takumar-50");
+            PjImage *yellow = pj_render(gray, "35mm-negative", &o, &error);
+            o.glass = (float)pj_glass_find("nikkor-50");
+            PjImage *neutral = pj_render(gray, "35mm-negative", &o, &error);
+            assert(plain && yellow && neutral);
+            size_t c = ((H / 2) * W + W / 2) * 3;
+            const float *p = pj_image_pixels_const(plain), *y = pj_image_pixels_const(yellow), *n = pj_image_pixels_const(neutral);
+            float rp = p[c + 2] / p[c], ry = y[c + 2] / y[c], rn = n[c + 2] / n[c];
+            assert(ry < 0.85f * rp && fabsf(rn - rp) < 0.01f * rp);
+            pj_image_free(neutral);
+            pj_image_free(yellow);
+            pj_image_free(plain);
+            float cube_plain[8 * 3], cube_lens[8 * 3];
+            PjRenderOptions q = {.seed = 1, .strength = 1.0f};
+            assert(pj_look_cube("35mm-negative", &q, 2, cube_plain, &error));
+            q.glass = (float)pj_glass_find("takumar-50");
+            assert(pj_look_cube("35mm-negative", &q, 2, cube_lens, &error));
+            /* the white node: blue below red with the lens, level without */
+            assert(cube_lens[7 * 3 + 2] / cube_lens[7 * 3] < 0.97f * cube_plain[7 * 3 + 2] / cube_plain[7 * 3]);
+        }
+        /* distortion: a level line above the center bows away from it under
+         * barrel (its middle rises) and toward it under pincushion */
+        {
+            float *px = pj_image_pixels(gray);
+            for (size_t y = 0; y < H; ++y)
+                for (size_t x = 0; x < W; ++x) {
+                    float v = y >= 19 && y <= 21 ? 0.8f : 0.02f;
+                    px[(y * W + x) * 3] = px[(y * W + x) * 3 + 1] = px[(y * W + x) * 3 + 2] = v;
+                }
+            const char *names[3] = {"industar-61", "holga", NULL};
+            double bow[3];
+            for (int i = 0; i < 3; ++i) {
+                PjRenderOptions o = base;
+                if (names[i]) { o.glass = (float)pj_glass_find(names[i]); o.aperture = 16.0f; }
+                PjImage *out = pj_render(gray, "35mm-negative", &o, &error); assert(out);
+                double where[2];
+                size_t cols[2] = {W / 2, 12};
+                for (int k = 0; k < 2; ++k) {
+                    double num = 0.0, den = 0.0;
+                    for (size_t y = 2; y < 60; ++y) {
+                        double l = luma_at(out, cols[k], y) - luma_at(out, cols[k], 70);
+                        if (l < 0.0) l = 0.0;
+                        num += l * (double)y; den += l;
+                    }
+                    assert(den > 0.0);
+                    where[k] = num / den;
+                }
+                bow[i] = where[1] - where[0];      /* + : the middle is higher than the end */
+                pj_image_free(out);
+            }
+            assert(fabs(bow[2]) < 0.15);            /* no lens: level */
+            assert(bow[0] > 0.8 && bow[0] < 2.2);   /* 2.8% barrel: about 1.4 px here */
+            assert(bow[1] < -0.4);                  /* the meniscus: pincushion */
+        }
+        /* the edge is softer than the center; stopped down it recovers; a
+         * Petzval's edge does not exist */
+        {
+            const size_t BW = 600, BH = 400;
+            PjImage *bars = pj_image_new(BW, BH, &error);
+            assert(bars);
+            float *px = pj_image_pixels(bars);
+            for (size_t y = 0; y < BH; ++y)
+                for (size_t x = 0; x < BW; ++x) {
+                    float v = ((x / 2 + y / 2) & 1) ? 0.6f : 0.1f;
+                    px[(y * BW + x) * 3] = px[(y * BW + x) * 3 + 1] = px[(y * BW + x) * 3 + 2] = v;
+                }
+            const char *names[4] = {NULL, "kinon-50", "helios-44", "helios-44"};
+            float aps[4] = {0.0f, 0.0f, 0.0f, 8.0f};
+            double edge[4], center[4];
+            for (int i = 0; i < 4; ++i) {
+                PjRenderOptions o = base;
+                if (names[i]) { o.glass = (float)pj_glass_find(names[i]); o.aperture = aps[i]; }
+                PjImage *out = pj_render(bars, "35mm-negative", &o, &error); assert(out);
+                for (int k = 0; k < 2; ++k) {
+                    size_t x0 = k ? BW / 2 - 16 : 24, y0 = k ? BH / 2 - 16 : 24;
+                    double sum = 0.0, sq = 0.0;
+                    for (size_t y = y0; y < y0 + 32; ++y)
+                        for (size_t x = x0; x < x0 + 32; ++x) { double l = luma_at(out, x, y); sum += l; sq += l * l; }
+                    double mean = sum / 1024.0, sd = sqrt(sq / 1024.0 - mean * mean);
+                    (k ? center : edge)[i] = sd / mean;       /* contrast, falloff taken out */
+                }
+                pj_image_free(out);
+            }
+            assert(center[0] > 0.3 && edge[0] > 0.9 * center[0] - 0.05);   /* no lens: the camera's own, even enough */
+            assert(edge[1] < 0.35 * center[1]);                 /* the Petzval */
+            assert(center[1] > 0.6 * center[0]);                /* whose center holds */
+            assert(edge[2] < 0.9 * center[2]);                  /* the Helios at f/2 */
+            assert(edge[3] > edge[2] * 1.15 && center[3] >= center[2]);   /* and at f/8 */
+            pj_image_free(bars);
+        }
+        /* the veil lifts what was black, more from the bare Petzval than
+         * from the coated Rokkor; the TV lens's circle ends before the
+         * corners of a frame it was never meant for */
+        {
+            float *px = pj_image_pixels(gray);
+            for (size_t y = 0; y < H; ++y)
+                for (size_t x = 0; x < W; ++x) {
+                    float v = x > W / 2 + 20 ? 0.9f : 0.0f;
+                    px[(y * W + x) * 3] = px[(y * W + x) * 3 + 1] = px[(y * W + x) * 3 + 2] = v;
+                }
+            const char *names[3] = {NULL, "rokkor-50", "kinon-50"};
+            float dark[3];
+            for (int i = 0; i < 3; ++i) {
+                PjRenderOptions o = base;
+                if (names[i]) o.glass = (float)pj_glass_find(names[i]);
+                PjImage *out = pj_render(gray, "35mm-negative", &o, &error); assert(out);
+                dark[i] = patch_luma(out, 40, H / 2 - 4, 8);
+                pj_image_free(out);
+            }
+            assert(dark[1] > dark[0] && dark[2] > dark[1] * 2.0f);
+            fill_uniform(gray, 0.3f);
+            PjRenderOptions o = base;
+            o.glass = (float)pj_glass_find("fujian-25");
+            PjImage *tv = pj_render(gray, "35mm-negative", &o, &error);
+            o.glass = (float)pj_glass_find("fujian-35");
+            PjImage *tv35 = pj_render(gray, "35mm-negative", &o, &error);
+            assert(tv && tv35);
+            assert(luma_at(tv, 0, 0) < 0.6f * luma_at(tv35, 0, 0) && luma_at(tv, 0, 0) < 0.25f * luma_at(tv, W / 2, H / 2));
+            pj_image_free(tv35);
+            pj_image_free(tv);
+        }
+        /* the lens replaces the camera's own: a camera with a heavy vignette
+         * of its own is no darker in the corner through the Summicron than
+         * the plain 35 mm body is */
+        {
+            fill_uniform(gray, 0.3f);
+            PjRenderOptions o = base;
+            o.glass = (float)pj_glass_find("summicron-50"); o.aperture = 8.0f;
+            PjImage *a = pj_render(gray, "toy-camera-120", &o, &error);
+            PjRenderOptions n = base;
+            PjImage *b = pj_render(gray, "toy-camera-120", &n, &error);
+            assert(a && b);
+            assert(luma_at(a, 2, 2) / luma_at(a, W / 2, H / 2) > luma_at(b, 2, 2) / luma_at(b, W / 2, H / 2));
+            pj_image_free(b);
+            pj_image_free(a);
+        }
+        /* the same picture for any number of threads is the pipeline's
+         * promise; here: the same picture twice */
+        {
+            float *px = pj_image_pixels(gray);
+            for (size_t i = 0; i < W * H * 3; ++i) px[i] = (float)((i * 2654435761u) % 997) / 997.0f;
+            PjRenderOptions o = base;
+            o.glass = (float)pj_glass_find("helios-40");
+            PjImage *a = pj_render(gray, "35mm-negative", &o, &error), *b = pj_render(gray, "35mm-negative", &o, &error);
+            assert(a && b && !memcmp(pj_image_pixels_const(a), pj_image_pixels_const(b), W * H * 3 * sizeof(float)));
+            pj_image_free(b);
+            pj_image_free(a);
+        }
+        pj_image_free(gray);
     }
 
     pj_image_free(instant);

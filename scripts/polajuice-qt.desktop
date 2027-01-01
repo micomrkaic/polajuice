@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Polajuice
+GenericName=Film look editor
+Comment=A camera, a film and a lens for a photograph
+Exec=polajuice-qt %f
+Terminal=false
+Categories=Graphics;Photography;
+MimeType=image/jpeg;image/png;image/x-nikon-nef;image/x-adobe-dng;image/heif;

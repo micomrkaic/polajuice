@@ -166,12 +166,13 @@ done
 for pattern in '*.jpg' '*.JPG' '*.jpeg' '*.png' '*.ppm' 'data/luts/' \
                'web/polajuice.wasm' 'web/films/' 'third_party/wasi-sdk*' \
                'web/_pagecheck.mjs' '*.d' '/superjuice' '/tests/test_web_shim' \
+               '/polajuice-qt' 'src/qt/*.moc' \
                '!web/samples/*.jpg' '!web/samples/*.json' \
                '*.DNG' '*.dng' '*.NEF' '*.nef' '*.xmp' '/*.cube' '/*.svg' '/*.dtstyle' 'docs/GUIDE.html' \
                'node_modules' 'scripts/package.json' 'scripts/package-lock.json' \
                '__pycache__/' \
                '!docs/guide/photos/*.jpg' '!docs/guide/img/*.jpg' '!docs/guide/img/*.png' \
-               '!tests/ref/*.png' \
+               '!tests/ref/*.png' '!docs/qt-window.jpg' \
                '!tests/raw/*'; do
     grep -qxF "$pattern" .gitignore || echo "$pattern" >> .gitignore
 done

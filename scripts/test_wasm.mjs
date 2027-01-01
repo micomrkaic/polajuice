@@ -222,6 +222,36 @@ try {
   const nolens = await engine.lens({ inputBytes: jpgSrc, ext: jpgExt });
   if (nolens !== null) throw new Error("a JPEG reported a lens");
   console.log("highlight recovery and the lens query through the wasm");
+  // 1.37: real lenses. The table comes from the engine; a lens reaches a
+  // render by name, its aperture with it; "none" is no lens; a name no lens
+  // has is refused
+  {
+    const lenses = await engine.lenses();
+    if (!Array.isArray(lenses) || lenses.length < 20) throw new Error("lens table: " + JSON.stringify(lenses).slice(0, 80));
+    const helios = lenses.find(l => l.id === "helios-44");
+    if (!helios || helios.open !== 2 || helios.grade !== "A" || helios.at[0].f !== 2 || !(helios.at[0].falloff > helios.at[2].falloff))
+      throw new Error("helios-44 in the table: " + JSON.stringify(helios));
+    for (const l of lenses) if (!l.id || !l.name || !l.kind || !l.note || !l.at.length || l.at[0].f !== l.open) throw new Error("lens entry: " + JSON.stringify(l));
+    if (lenses.find(l => l.id === "kinon-50").at.length !== 1) throw new Error("a projection lens has one aperture");
+    const lbase = { inputBytes: jpgSrc, ext: jpgExt, camera: "35mm-negative", seed: 5 };
+    const scan = b => { const d = Buffer.from(b); return d.subarray(d.lastIndexOf(Buffer.from([0xff, 0xda]))); };
+    const ldef = await engine.render(lbase);
+    const lnone = await engine.render({ ...lbase, scene: { glass: "none", aperture: 0 } });
+    const lopen = await engine.render({ ...lbase, scene: { glass: "helios-44" } });
+    const lshut = await engine.render({ ...lbase, scene: { glass: "helios-44", aperture: 8 } });
+    const lpart = await engine.render({ ...lbase, scene: { glass: "kinon" } });
+    if (Buffer.compare(Buffer.from(ldef), Buffer.from(lnone)) !== 0) throw new Error("glass none is not the default through the wasm");
+    if (Buffer.compare(scan(ldef), scan(lopen)) === 0) throw new Error("the lens did not reach the wasm");
+    if (Buffer.compare(scan(lopen), scan(lshut)) === 0) throw new Error("the aperture did not reach the wasm");
+    const text = b => new TextDecoder("latin1").decode(b.subarray(0, 4096));
+    if (!/\nglass=helios-44\naperture=8\n/.test(text(lshut))) throw new Error("the wasm recipe lacks the lens:\n" + text(lshut));
+    if (!/\nglass=kinon-50\n/.test(text(lpart))) throw new Error("a part of a lens's name did not resolve");
+    if (!/\nglass=none\naperture=0\n/.test(text(ldef))) throw new Error("the default recipe does not say glass=none");
+    let bad = false;
+    try { await engine.render({ ...lbase, scene: { glass: "helios" } }); } catch (e) { bad = true; }
+    if (!bad) throw new Error("an ambiguous lens name was accepted by the wasm");
+    console.log(`real lenses through the wasm (${lenses.length} in the table; by name, with an aperture; none is none)`);
+  }
   // 1.35: red, green and blue reach the engine, and all three up a stop is a
   // stop of exposure
   {

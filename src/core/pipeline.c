@@ -1991,6 +1991,416 @@ static PjImage *instant_frame(const PjImage *input, const PjGeometry *g, PjError
     return framed;
 }
 
+/*
+ * The lens (src/core/glass.c has the table and what each figure means).
+ * Three passes over the frame:
+ *
+ *   1. the blur. A lens is sharper in the middle than at the edge, and
+ *      blue and red focus a little wider than green, so every pixel and
+ *      channel has its own gaussian. The frame is blurred in steps, each
+ *      a level of known variance, and a pixel takes the two levels its
+ *      own variance lies between, in the proportion that gives it that
+ *      variance. The last level, blurred on to the size of the
+ *      spherical-aberration halo, is the glow.
+ *   2. the veil: a thumbnail of the frame, blurred across a quarter of
+ *      it, and the frame's mean - the light that reaches everywhere.
+ *   3. the geometry, with the light: each pixel looks up where the lens
+ *      put it (distortion, and for red and blue their own magnification),
+ *      gathers along the arc about the center when the lens smears that
+ *      way (the swirl), and is dimmed by the falloff, cut by the image
+ *      circle, tinted, and given its share of the veil.
+ */
+typedef struct {
+    size_t w;
+    const float *level;
+    float *acc;
+    double cx, cy, inv_hd;
+    float sc[3], se[3];       /* sigma in pixels at the center and the edge, by channel */
+    float v_prev, v_here, v_next;
+    bool first, last;
+} GlassBlurCtx;
+
+static void glass_accumulate_band(size_t y0, size_t y1, void *vctx)
+{
+    GlassBlurCtx *c = vctx;
+    size_t w = c->w;
+    for (size_t y = y0; y < y1; ++y) {
+        double dy = ((double)y + 0.5 - c->cy) * c->inv_hd;
+        for (size_t x = 0; x < w; ++x) {
+            double dx = ((double)x + 0.5 - c->cx) * c->inv_hd;
+            float r2 = (float)(dx * dx + dy * dy);
+            size_t i = (y * w + x) * 3;
+            for (int ch = 0; ch < 3; ++ch) {
+                float s = c->sc[ch] + (c->se[ch] - c->sc[ch]) * r2;
+                float v = s * s, wgt;
+                if (v <= c->v_here)
+                    wgt = c->first ? 1.0f : (v - c->v_prev) / (c->v_here - c->v_prev);
+                else
+                    wgt = c->last ? 1.0f : 1.0f - (v - c->v_here) / (c->v_next - c->v_here);
+                if (wgt <= 0.0f) { if (c->first) c->acc[i + ch] = 0.0f; continue; }
+                if (c->first) c->acc[i + ch] = wgt * c->level[i + ch];
+                else c->acc[i + ch] += wgt * c->level[i + ch];
+            }
+        }
+    }
+}
+
+static void gaussian_blur_small(float *rgb, size_t w, size_t h, float sigma);
+
+typedef struct { const float *src; float *dst; size_t w, h, sw, sh; unsigned f; } GlassScaleCtx;
+
+static void glass_shrink_band(size_t y0, size_t y1, void *vctx)
+{
+    GlassScaleCtx *c = vctx;
+    unsigned f = c->f;
+    for (size_t y = y0; y < y1; ++y)
+        for (size_t x = 0; x < c->sw; ++x) {
+            size_t xa = x * f, xb = xa + f < c->w ? xa + f : c->w;
+            size_t ya = y * f, yb = ya + f < c->h ? ya + f : c->h;
+            float sum[3] = {0.0f, 0.0f, 0.0f};
+            for (size_t yy = ya; yy < yb; ++yy) {
+                const float *p = c->src + (yy * c->w + xa) * 3;
+                for (size_t xx = xa; xx < xb; ++xx, p += 3) { sum[0] += p[0]; sum[1] += p[1]; sum[2] += p[2]; }
+            }
+            float inv = 1.0f / (float)((xb - xa) * (yb - ya));
+            float *o = c->dst + (y * c->sw + x) * 3;
+            o[0] = sum[0] * inv; o[1] = sum[1] * inv; o[2] = sum[2] * inv;
+        }
+}
+
+static void glass_grow_band(size_t y0, size_t y1, void *vctx)
+{
+    GlassScaleCtx *c = vctx;
+    float inv = 1.0f / (float)c->f;
+    for (size_t y = y0; y < y1; ++y) {
+        float sy = ((float)y + 0.5f) * inv - 0.5f;
+        if (sy < 0.0f) sy = 0.0f;
+        size_t ya = (size_t)sy;
+        if (ya > c->sh - 1) ya = c->sh - 1;
+        size_t yb = ya + 1 < c->sh ? ya + 1 : ya;
+        float fy = sy - (float)ya;
+        if (fy > 1.0f) fy = 1.0f;
+        for (size_t x = 0; x < c->w; ++x) {
+            float sx = ((float)x + 0.5f) * inv - 0.5f;
+            if (sx < 0.0f) sx = 0.0f;
+            size_t xa = (size_t)sx;
+            if (xa > c->sw - 1) xa = c->sw - 1;
+            size_t xb = xa + 1 < c->sw ? xa + 1 : xa;
+            float fx = sx - (float)xa;
+            if (fx > 1.0f) fx = 1.0f;
+            const float *p00 = c->src + (ya * c->sw + xa) * 3, *p01 = c->src + (ya * c->sw + xb) * 3;
+            const float *p10 = c->src + (yb * c->sw + xa) * 3, *p11 = c->src + (yb * c->sw + xb) * 3;
+            float *o = c->dst + (y * c->w + x) * 3;
+            for (int ch = 0; ch < 3; ++ch) {
+                float top = p00[ch] + (p01[ch] - p00[ch]) * fx;
+                float bot = p10[ch] + (p11[ch] - p10[ch]) * fx;
+                o[ch] = top + (bot - top) * fy;
+            }
+        }
+    }
+}
+
+/* A gaussian of any size, in place. Small ones are the exact kernel. A
+ * wide one is made where it is cheap: the frame averaged down by 2, 4
+ * or 8, blurred there, and brought back up. Averaging down and
+ * interpolating up are blurs themselves (variances (f^2-1)/12 and f^2/6
+ * in full-size pixels), and the kernel in between is narrowed by that
+ * much, so the total is the sigma asked for. */
+static void glass_blur(float *rgb, size_t w, size_t h, float sigma)
+{
+    if (sigma < 0.05f) return;
+    unsigned f = sigma < 2.4f ? 1 : sigma < 6.0f ? 2 : sigma < 14.0f ? 4 : 8;
+    while (f > 1 && (w / f < 8 || h / f < 8)) f /= 2;
+    if (f == 1) {
+        if (sigma <= 5.0f) { gaussian_blur_small(rgb, w, h, sigma); return; }
+        unsigned radius = (unsigned)lrintf((sqrtf(4.0f * sigma * sigma + 1.0f) - 1.0f) * 0.5f);
+        if (radius < 1) radius = 1;
+        for (int pass = 0; pass < 3; ++pass) box_blur(rgb, w, h, radius);
+        return;
+    }
+    size_t sw = (w + f - 1) / f, sh = (h + f - 1) / f;
+    float *small = scratch_frame(w, h);
+    if (!small) return;
+    GlassScaleCtx c = {rgb, small, w, h, sw, sh, f};
+    pj_parallel_rows(sh, glass_shrink_band, &c);
+    float extra = ((float)(f * f) - 1.0f) / 12.0f + (float)(f * f) / 6.0f;
+    float rest = sigma * sigma - extra;
+    float inner = sqrtf(rest > 0.01f ? rest : 0.01f) / (float)f;
+    if (inner <= 5.0f) gaussian_blur_small(small, sw, sh, inner);
+    else {
+        unsigned radius = (unsigned)lrintf((sqrtf(4.0f * inner * inner + 1.0f) - 1.0f) * 0.5f);
+        for (int pass = 0; pass < 3; ++pass) box_blur(small, sw, sh, radius < 1 ? 1 : radius);
+    }
+    c.src = small;
+    c.dst = rgb;
+    pj_parallel_rows(h, glass_grow_band, &c);
+    scratch_put(small);
+}
+
+typedef struct { size_t w; float *acc; const float *halo; float g[3]; } GlassGlowCtx;
+
+static void glass_glow_band(size_t y0, size_t y1, void *vctx)
+{
+    GlassGlowCtx *c = vctx;
+    for (size_t i = y0 * c->w; i < y1 * c->w; ++i)
+        for (int ch = 0; ch < 3; ++ch)
+            c->acc[i * 3 + ch] += (c->halo[i * 3 + ch] - c->acc[i * 3 + ch]) * c->g[ch];
+}
+
+#define GLASS_VEIL_MAX 64
+typedef struct {
+    PjImage *out;
+    const float *src;
+    double cx, cy, inv_hd;
+    float k;                  /* distortion */
+    float fa, fb;             /* falloff: stops = fa r^2 + fb r^4 */
+    float circle;
+    float smear;              /* tangential sigma in pixels at the corner */
+    float ca[3];              /* magnification of each channel, less one */
+    float tint[3];
+    float veil;               /* share of the mean light */
+    float mean[3];
+    const float *thumb;       /* the blurred thumbnail */
+    size_t tw, th;
+} GlassMapCtx;
+
+static inline void glass_sample(const float *src, size_t w, size_t h, double sx, double sy,
+                                int ch0, int ch1, float weight, float *acc)
+{
+    if (sx < 0.0) sx = 0.0;
+    if (sy < 0.0) sy = 0.0;
+    if (sx > (double)(w - 1)) sx = (double)(w - 1);
+    if (sy > (double)(h - 1)) sy = (double)(h - 1);
+    size_t x0 = (size_t)sx, y0 = (size_t)sy;
+    size_t x1 = x0 + 1 < w ? x0 + 1 : x0, y1 = y0 + 1 < h ? y0 + 1 : y0;
+    float fx = (float)(sx - (double)x0), fy = (float)(sy - (double)y0);
+    const float *p00 = src + (y0 * w + x0) * 3, *p01 = src + (y0 * w + x1) * 3;
+    const float *p10 = src + (y1 * w + x0) * 3, *p11 = src + (y1 * w + x1) * 3;
+    for (int ch = ch0; ch <= ch1; ++ch) {
+        float top = p00[ch] + (p01[ch] - p00[ch]) * fx;
+        float bot = p10[ch] + (p11[ch] - p10[ch]) * fx;
+        acc[ch] += weight * (top + (bot - top) * fy);
+    }
+}
+
+static void glass_map_band(size_t y0, size_t y1, void *vctx)
+{
+    GlassMapCtx *c = vctx;
+    PjImage *out = c->out;
+    size_t w = out->width, h = out->height;
+    /* seven taps along the arc, three quarters of a sigma apart */
+    static const float tap[4] = {1.0f, 0.7548f, 0.3247f, 0.0796f};
+    const float tap_norm = 1.0f / (1.0f + 2.0f * (0.7548f + 0.3247f + 0.0796f));
+    const float norm = 1.0f / (1.0f + c->veil);
+    /* without color fringes the three channels share one lookup */
+    const int groups = c->ca[0] == 0.0f && c->ca[2] == 0.0f ? 1 : 3;
+    for (size_t y = y0; y < y1; ++y) {
+        for (size_t x = 0; x < w; ++x) {
+            double dx = (double)x + 0.5 - c->cx, dy = (double)y + 0.5 - c->cy;
+            double rpx2 = dx * dx + dy * dy;
+            double r2 = rpx2 * c->inv_hd * c->inv_hd;
+            /* where the lens took this point from: barrel pulls the
+             * corners in, so they come from further out - scaled so the
+             * corner stays the corner and nothing is sampled off the frame */
+            double s = c->k > 0.0f ? (1.0 + (double)c->k * r2) / (1.0 + (double)c->k)
+                                   : 1.0 + (double)c->k * r2;
+            float gain = exp2f(-(c->fa * (float)r2 + c->fb * (float)(r2 * r2)));
+            if (c->circle > 0.0f) {
+                /* the circle's edge: gone over a twelfth of the half-diagonal */
+                float t = ((float)sqrt(r2) - (c->circle - 0.05f)) / 0.085f;
+                t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+                gain *= 1.0f - t * t * (3.0f - 2.0f * t);
+            }
+            float sx = c->smear * (float)r2;
+            bool arc = sx > 0.35f && rpx2 > 4.0;
+            double ct = 1.0, st = 0.0;
+            if (arc) { double th = 0.75 * (double)sx / sqrt(rpx2); ct = cos(th); st = sin(th); }
+            float px[3] = {0.0f, 0.0f, 0.0f};
+            for (int g = 0; g < groups; ++g) {
+                int ch0 = groups == 1 ? 0 : g, ch1 = groups == 1 ? 2 : g;
+                double m = s / (1.0 + (double)c->ca[ch0]);
+                double bx = dx * m, by = dy * m;
+                glass_sample(c->src, w, h, c->cx + bx - 0.5, c->cy + by - 0.5, ch0, ch1, 1.0f, px);
+                if (!arc) continue;
+                double ax = bx, ay = by, qx = bx, qy = by;
+                for (int j = 1; j <= 3; ++j) {
+                    double nx = ax * ct - ay * st, ny = ax * st + ay * ct;
+                    ax = nx; ay = ny;
+                    nx = qx * ct + qy * st; ny = -qx * st + qy * ct;
+                    qx = nx; qy = ny;
+                    glass_sample(c->src, w, h, c->cx + ax - 0.5, c->cy + ay - 0.5, ch0, ch1, tap[j], px);
+                    glass_sample(c->src, w, h, c->cx + qx - 0.5, c->cy + qy - 0.5, ch0, ch1, tap[j], px);
+                }
+            }
+            float veil[3] = {0.0f, 0.0f, 0.0f};
+            if (c->veil > 0.0f) {
+                double u = ((double)x + 0.5) / (double)w * (double)c->tw - 0.5;
+                double v = ((double)y + 0.5) / (double)h * (double)c->th - 0.5;
+                glass_sample(c->thumb, c->tw, c->th, u, v, 0, 2, 1.0f, veil);
+            }
+            float *o = out->rgb + (y * w + x) * 3;
+            float k = gain * (arc ? tap_norm : 1.0f);
+            for (int ch = 0; ch < 3; ++ch)
+                o[ch] = (px[ch] * k * c->tint[ch] + c->veil * 0.5f * (c->mean[ch] + veil[ch])) * norm;
+        }
+    }
+}
+
+/* the lens's cast alone: what is left of it in a look reduced to color */
+static void apply_glass_tint(PjImage *image, const PjGlassState *g, float strength)
+{
+    Ctx ctx = {.image = image, .f = {1.0f + (g->tint[0] - 1.0f) * strength,
+                                     1.0f + (g->tint[1] - 1.0f) * strength,
+                                     1.0f + (g->tint[2] - 1.0f) * strength}};
+    if (ctx.f[0] == 1.0f && ctx.f[1] == 1.0f && ctx.f[2] == 1.0f) return;
+    pj_parallel_rows(image->height, gain3_band, &ctx);
+}
+
+static bool glass_of(const PjRenderOptions *o, PjGlassState *g)
+{
+    return o && o->glass >= 1.0f && pj_glass_state((int)o->glass, o->aperture, g);
+}
+
+static void apply_glass(PjImage *image, const PjRenderOptions *options, float strength)
+{
+    PjGlassState g;
+    if (strength <= 0.0f || !glass_of(options, &g)) return;
+    size_t w = image->width, h = image->height;
+    if (w < 8 || h < 8) return;
+    double diag = sqrt((double)w * (double)w + (double)h * (double)h);
+    double hd = 0.5 * diag;
+
+    /* the veil first: it is made of the light that came in, not of the
+     * picture the lens goes on to form */
+    float *thumb = malloc(2 * GLASS_VEIL_MAX * GLASS_VEIL_MAX * 3 * sizeof(float));
+    if (!thumb) return;
+    float *tmp = thumb + GLASS_VEIL_MAX * GLASS_VEIL_MAX * 3, mean[3] = {0.0f, 0.0f, 0.0f};
+    size_t tw = w >= h ? GLASS_VEIL_MAX : (size_t)lrint((double)GLASS_VEIL_MAX * (double)w / (double)h);
+    size_t th = h >= w ? GLASS_VEIL_MAX : (size_t)lrint((double)GLASS_VEIL_MAX * (double)h / (double)w);
+    if (tw < 2) tw = 2;
+    if (th < 2) th = 2;
+    float veil = g.veil * strength;
+    if (veil > 0.0f) {
+        for (size_t ty = 0; ty < th; ++ty)
+            for (size_t tx = 0; tx < tw; ++tx) {
+                size_t xa = tx * w / tw, xb = (tx + 1) * w / tw, ya = ty * h / th, yb = (ty + 1) * h / th;
+                if (xb <= xa) xb = xa + 1;
+                if (yb <= ya) yb = ya + 1;
+                /* a sparse average is enough for light this diffuse */
+                size_t stepx = (xb - xa) / 8 + 1, stepy = (yb - ya) / 8 + 1, count = 0;
+                double sum[3] = {0.0, 0.0, 0.0};
+                for (size_t yy = ya; yy < yb; yy += stepy)
+                    for (size_t xx = xa; xx < xb; xx += stepx) {
+                        const float *p = image->rgb + (yy * w + xx) * 3;
+                        /* a specular far above white would light the whole frame */
+                        for (int ch = 0; ch < 3; ++ch) sum[ch] += p[ch] < 0.0f ? 0.0f : p[ch] > 4.0f ? 4.0f : p[ch];
+                        ++count;
+                    }
+                for (int ch = 0; ch < 3; ++ch) {
+                    thumb[(ty * tw + tx) * 3 + ch] = (float)(sum[ch] / (double)count);
+                    mean[ch] += thumb[(ty * tw + tx) * 3 + ch];
+                }
+            }
+        for (int ch = 0; ch < 3; ++ch) mean[ch] /= (float)(tw * th);
+        /* across a quarter of the frame */
+        float sig = 0.25f * 0.5f * hypotf((float)tw, (float)th);
+        int rad = (int)ceilf(2.5f * sig);
+        for (int pass = 0; pass < 2; ++pass) {
+            const float *src = pass ? tmp : thumb;
+            float *dst = pass ? thumb : tmp;
+            for (size_t ty = 0; ty < th; ++ty)
+                for (size_t tx = 0; tx < tw; ++tx) {
+                    float acc[3] = {0.0f, 0.0f, 0.0f}, tot = 0.0f;
+                    for (int kk = -rad; kk <= rad; ++kk) {
+                        long xx = (long)tx + (pass ? 0 : kk), yy = (long)ty + (pass ? kk : 0);
+                        if (xx < 0) xx = 0;
+                        if (yy < 0) yy = 0;
+                        if (xx >= (long)tw) xx = (long)tw - 1;
+                        if (yy >= (long)th) yy = (long)th - 1;
+                        float wk = expf(-(float)(kk * kk) / (2.0f * sig * sig));
+                        for (int ch = 0; ch < 3; ++ch) acc[ch] += wk * src[((size_t)yy * tw + (size_t)xx) * 3 + ch];
+                        tot += wk;
+                    }
+                    for (int ch = 0; ch < 3; ++ch) dst[(ty * tw + tx) * 3 + ch] = acc[ch] / tot;
+                }
+        }
+    }
+
+    /* the blur, by channel: blue focuses widest, red between */
+    float chan[3] = {1.0f + 0.5f * g.loca, 1.0f, 1.0f + g.loca};
+    float root = sqrtf(strength);
+    GlassBlurCtx b = {.w = w, .cx = 0.5 * (double)w, .cy = 0.5 * (double)h, .inv_hd = 1.0 / hd};
+    float vmin = 1e30f, vmax = 0.0f;
+    for (int ch = 0; ch < 3; ++ch) {
+        b.sc[ch] = g.sigma_center * (float)diag * chan[ch] * root;
+        b.se[ch] = g.sigma_edge * (float)diag * chan[ch] * root;
+        if (b.se[ch] < b.sc[ch]) b.se[ch] = b.sc[ch];
+        if (b.sc[ch] * b.sc[ch] < vmin) vmin = b.sc[ch] * b.sc[ch];
+        if (b.se[ch] * b.se[ch] > vmax) vmax = b.se[ch] * b.se[ch];
+    }
+    float glow = g.glow * strength;
+    float halo = g.glow_radius * (float)hd;              /* pixels */
+    bool blur = vmax >= 0.04f, glows = glow > 0.002f && halo >= 0.3f;
+    float *acc = scratch_frame(w, h);
+    if (!acc) { free(thumb); return; }
+    size_t samples = w * h * 3;
+    if (blur || glows) {
+        float *level = scratch_frame(w, h);
+        if (!level) { scratch_put(acc); free(thumb); return; }
+        memcpy(level, image->rgb, samples * sizeof *level);
+        float var[8];
+        int levels = 1;
+        var[0] = 0.0f;
+        if (blur) {
+            float v1 = vmin < 0.09f ? 0.09f : vmin;
+            if (v1 > vmax) v1 = vmax;
+            /* a level about every two and a half sigmas: between them a
+             * pixel is a sharper core inside a wider skirt, which is how
+             * a lens's own spot looks */
+            int steps = vmax / v1 < 1.2f ? 1 : 1 + (int)ceilf(logf(vmax / v1) / logf(6.0f));
+            if (steps > 6) steps = 6;
+            for (int i2 = 1; i2 <= steps; ++i2)
+                var[levels++] = steps == 1 ? vmax : v1 * powf(vmax / v1, (float)(i2 - 1) / (float)(steps - 1));
+        }
+        b.level = level;
+        b.acc = acc;
+        for (int i2 = 0; i2 < levels; ++i2) {
+            b.first = i2 == 0;
+            b.last = i2 == levels - 1;
+            b.v_prev = i2 ? var[i2 - 1] : 0.0f;
+            b.v_here = var[i2];
+            b.v_next = b.last ? var[i2] : var[i2 + 1];
+            pj_parallel_rows(h, glass_accumulate_band, &b);
+            if (!b.last) glass_blur(level, w, h, sqrtf(var[i2 + 1] - var[i2]));
+        }
+        if (glows) {
+            float have = var[levels - 1];
+            if (halo * halo > have) glass_blur(level, w, h, sqrtf(halo * halo - have));
+            GlassGlowCtx gc = {w, acc, level, {glow * (1.0f + 0.3f * g.loca), glow, glow * (1.0f + 0.6f * g.loca)}};
+            for (int ch = 0; ch < 3; ++ch) if (gc.g[ch] > 0.9f) gc.g[ch] = 0.9f;
+            pj_parallel_rows(h, glass_glow_band, &gc);
+        }
+        scratch_put(level);
+    } else memcpy(acc, image->rgb, samples * sizeof *acc);
+    stage_mark("lens blur");
+
+    /* the falloff's shape from its two measured points */
+    float corner = g.falloff * strength, mid = g.falloff_mid * strength;
+    float fb = (4.0f * corner - 16.0f * mid) / 3.0f;
+    if (fb < -0.5f * corner) fb = -0.5f * corner;         /* never brightening outward */
+    GlassMapCtx m = {.out = image, .src = acc, .cx = 0.5 * (double)w, .cy = 0.5 * (double)h, .inv_hd = 1.0 / hd,
+                     .k = g.distortion * strength, .fa = corner - fb, .fb = fb,
+                     .circle = strength >= 0.999f ? g.circle : 0.0f,
+                     .smear = sqrtf(g.swirl * g.swirl - 1.0f) * g.sigma_edge * (float)diag * root,
+                     .ca = {g.ca_red * strength, 0.0f, g.ca_blue * strength},
+                     .veil = veil, .mean = {mean[0], mean[1], mean[2]}, .thumb = thumb, .tw = tw, .th = th};
+    for (int ch = 0; ch < 3; ++ch) m.tint[ch] = 1.0f + (g.tint[ch] - 1.0f) * strength;
+    pj_parallel_rows(h, glass_map_band, &m);
+    scratch_put(acc);
+    free(thumb);
+    stage_mark("lens");
+}
+
 PjImage *pj_render(const PjImage *input, const char *preset_name,
                    const PjRenderOptions *options, PjError *error)
 {
@@ -2056,13 +2466,19 @@ PjImage *pj_render(const PjImage *input, const char *preset_name,
                           strength);
     if (!co) apply_direct_flash(image, preset, strength);
     stage_mark("filter+flash");
+    /* a named lens takes the place of the camera's own: its softness and
+     * its vignette go, the format's resolving power stays */
+    PjGlassState glass;
+    const bool lens = glass_of(options, &glass);
+    if (lens && !co) apply_glass(image, options, strength);
+    else if (lens) apply_glass_tint(image, &glass, strength);
     if (!co) {
-        apply_softness(image, preset->softness * strength);
+        if (!lens) apply_softness(image, preset->softness * strength);
         if (strength >= 0.999f) apply_resolution(image, preset->resolve);
         else if (strength > 0.0f && preset->resolve > 0.0f) apply_resolution(image, preset->resolve / strength);
     }
     stage_mark("softness");
-    if (!co) apply_vignette(image, preset->vignette * strength);
+    if (!co && !lens) apply_vignette(image, preset->vignette * strength);
     stage_mark("vignette");
     if (!co) {
         float h = options ? options->halation : 0.0f;

@@ -17,15 +17,19 @@ export const SCENE_KEYS = ["temp", "tint", "red", "green", "blue", "black", "sha
                            "denoise", "sharpen", "recover", "distortion", "devignette", "rotate", "keystonev", "keystoneh",
                            "trimx", "trimy", "trimw", "trimh", "grainamount", "grainsize",
                            "tone1", "tone1at", "tone1width", "tone2", "tone2at", "tone2width",
-                           "tone3", "tone3at", "tone3width", "tone4", "tone4at", "tone4width"];
+                           "tone3", "tone3at", "tone3width", "tone4", "tone4at", "tone4width",
+                           "glass", "aperture"];
+/* keys whose value is a name, not a number: the lens */
+export const SCENE_NAMED = new Set(["glass"]);
 /* the value at which a key changes nothing: 0, but the multipliers rest at 1
  * (and grainamount=0 is a setting - no grain - not the absence of one) */
-export const SCENE_NEUTRAL = { grainamount: 1, grainsize: 1,
+export const SCENE_NEUTRAL = { grainamount: 1, grainsize: 1, glass: "none",
                                tone1at: -4, tone2at: -2, tone3at: 0, tone4at: 2,
                                tone1width: 1, tone2width: 1, tone3width: 1, tone4width: 1 };
 export const sceneNeutral = k => SCENE_NEUTRAL[k] ?? 0;
 const sceneSet = (scene, k) => scene[k] !== undefined && scene[k] !== null && scene[k] !== "" &&
-                               Number.isFinite(Number(scene[k])) && Number(scene[k]) !== sceneNeutral(k);
+                               (SCENE_NAMED.has(k) ? /^[a-z0-9][a-z0-9.\-]*$/.test(String(scene[k])) && String(scene[k]) !== sceneNeutral(k)
+                                                   : Number.isFinite(Number(scene[k])) && Number(scene[k]) !== sceneNeutral(k));
 function sceneArg(scene) {
     if (!scene) return "-";
     const parts = SCENE_KEYS.filter(k => sceneSet(scene, k))
@@ -84,6 +88,14 @@ async function run(args, workFiles) {
                          processes: procs ? procs.split(",") : [],
                          format: format || null, monochrome: color === "mono" };
             });
+        },
+        /* The real lenses the glass key takes: [{id, name, kind, design,
+         * coating, note, focal, open, min, grade, distortion, at: [{f,
+         * falloff, center, edge, glow, swirl}..]}..] (pj_glass_json). */
+        async lenses() {
+            const r = await run(["lenses"], {});
+            if (r.code !== 0) throw new Error(r.stderr || "lens listing failed");
+            return JSON.parse(r.stdout.trim());
         },
         /* inputBytes: Uint8Array; ext: "jpg"|"png"|"nef"|"dng"; cubeText: string|null;
          * maxDim 0 = full resolution. Returns Uint8Array of JPEG bytes. */
@@ -209,6 +221,7 @@ export function createNativeEngine(base, info) {
         info,
         async version() { return info.version; },
         async cameras() { return (await expectOk(await fetch(api("/api/cameras")))).json(); },
+        async lenses() { return (await expectOk(await fetch(api("/api/lenses")))).json(); },
         async render(o) {
             const params = { ...lookParams(o), max: o.maxDim || 0 };
             let r;

@@ -44,6 +44,10 @@ static const PjSceneKey scene_keys[] = {
     {"tone2", -2.0f, 2.0f, 0.0f}, {"tone2at", -8.0f, 4.0f, -2.0f}, {"tone2width", 0.3f, 3.0f, 1.0f},
     {"tone3", -2.0f, 2.0f, 0.0f}, {"tone3at", -8.0f, 4.0f, 0.0f}, {"tone3width", 0.3f, 3.0f, 1.0f},
     {"tone4", -2.0f, 2.0f, 0.0f}, {"tone4at", -8.0f, 4.0f, 2.0f}, {"tone4width", 0.3f, 3.0f, 1.0f},
+    /* the lens the picture is taken through, and its aperture. glass is a
+     * name in recipes and on the command line (rokkor-50); the number is
+     * its place in the table, which is how it rides with the other keys */
+    {"glass", 0.0f, 64.0f, 0.0f}, {"aperture", 0.0f, 32.0f, 0.0f},
 };
 
 const PjSceneKey *pj_scene_keys(size_t *count)
@@ -84,6 +88,8 @@ static float *scene_slot(PjRenderOptions *o, const char *key)
     if (!strcmp(key, "recover")) return &o->recover;
     if (!strcmp(key, "grainamount")) return &o->grain_amount;
     if (!strcmp(key, "grainsize")) return &o->grain_size;
+    if (!strcmp(key, "glass")) return &o->glass;
+    if (!strcmp(key, "aperture")) return &o->aperture;
     if (!strncmp(key, "tone", 4) && key[4] >= '1' && key[4] <= '0' + PJ_TONE_BANDS) {
         int band = key[4] - '1';
         if (key[5] == '\0') return &o->tone_gain[band];
@@ -104,6 +110,20 @@ bool pj_scene_set(PjRenderOptions *o, const char *key, const char *value)
 {
     for (size_t i = 0; i < sizeof scene_keys / sizeof scene_keys[0]; ++i) {
         if (strcmp(scene_keys[i].key, key)) continue;
+        if (!strcmp(key, "glass")) {
+            /* a lens by name; its number too, which is what pj_scene_get
+             * hands back and a recipe in memory carries */
+            char *e = NULL;
+            float idx = strtof(value, &e);
+            int g;
+            if (e && e != value && !*e) {
+                if (!isfinite(idx) || idx < 0.0f || idx > 64.0f || idx != floorf(idx)) return false;
+                g = (int)idx;
+            } else g = pj_glass_find(value);
+            if (g < 0 || (size_t)g > pj_glass_count()) return false;
+            o->glass = (float)g;
+            return true;
+        }
         char *end = NULL;
         float v = strtof(value, &end);
         if (!end || end == value || *end || v < scene_keys[i].lo || v > scene_keys[i].hi) return false;
@@ -222,6 +242,7 @@ size_t pj_recipe_format(const char *camera, const char *film,
     for (size_t i = 0; i < count && used < size; ++i) {
         char num[32];
         put_num(num, sizeof num, pj_scene_get(o, keys[i].key));
+        if (!strcmp(keys[i].key, "glass")) snprintf(num, sizeof num, "%s", pj_glass_id((int)o->glass));
         int m = snprintf(buf + used, size - used, "%s=%s\n", keys[i].key, num);
         if (m < 0) break;
         used += (size_t)m;

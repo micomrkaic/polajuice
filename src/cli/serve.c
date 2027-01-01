@@ -334,6 +334,15 @@ static void handle_version(int fd)
     respond_json(fd, json);
 }
 
+/* the real lenses the glass key takes */
+static void handle_lenses(int fd)
+{
+    char *json = malloc(65536);
+    if (!json || !pj_glass_json(json, 65536)) { free(json); respond_error(fd, 500, "lens table"); return; }
+    respond_json(fd, json);
+    free(json);
+}
+
 static void handle_cameras(int fd)
 {
     size_t size = 65536;
@@ -847,6 +856,7 @@ static void handle(int fd, Request *r)
     const char *p = r->path;
     if (!strcmp(p, "/api/version")) handle_version(fd);
     else if (!strcmp(p, "/api/cameras")) handle_cameras(fd);
+    else if (!strcmp(p, "/api/lenses")) handle_lenses(fd);
     else if (!strcmp(p, "/api/files")) handle_files(fd);
     else if (!strcmp(p, "/api/file")) handle_file(fd, r);
     else if (!strcmp(p, "/api/develop")) handle_develop(fd, r);

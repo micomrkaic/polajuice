@@ -53,6 +53,8 @@ render. `key=value` sources into a shell, which is why it is not JSON.
     tone1at=-4
     tone1width=1
     (and the same three lines for bands 2, 3 and 4)
+    glass=none
+    aperture=0
 
 | key | values |
 |---|---|
@@ -97,12 +99,16 @@ render. `key=value` sources into a shell, which is why it is not JSON.
 | tone1, tone2, tone3, tone4 | the tone equalizer's four bands: stops of lift (+) or cut (-) at the band's center, -2..2 |
 | tone1at .. tone4at | the band's center in stops from middle gray after exposure, -8..4; **at rest -4, -2, 0 and 2** |
 | tone1width .. tone4width | the band's width in stops, 0.3..3; **at rest 1** |
+| glass | a real lens the picture is taken through: an id from `polajuice lenses` (`rokkor-50`, `helios-44`, `kinon-50` ...) or `none`. A part of a name that fits one lens is accepted and written back as the id |
+| aperture | the f-number that lens is set to; 0 is wide open. Held to the apertures the lens has. Does nothing without `glass` |
 
 Every key rests at 0 except `halation`, `grainamount` and `grainsize`,
 which are multipliers and rest at 1, and the tone bands' places and
 widths, which rest where the table says. A recipe written before 1.32
 has no grain keys and reads as 1 and 1; one written before 1.34 has no
-tone keys and reads as four flat bands.
+tone keys and reads as four flat bands; one written before 1.37 has no
+lens and reads as `glass=none`. `glass` is the one scene key whose value
+is a name.
 
 The lens profile (`--lens auto`, the page's *apply profile*) is not a
 key: it resolves to `distortion` and `devignette` values at render time,

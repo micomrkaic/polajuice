@@ -1,0 +1,57 @@
+1.38.0: polajuice-qt, a desktop window on the same engine; real lenses
+
+Two things asked for together. The lenses are 1.37.0, whose message
+stands (COMMIT_MSG_1.37.0); this release is that tree plus the window.
+
+polajuice-qt is a Qt front end beside the page and the server: the
+picture, and the look in five tabs in the order the light meets them -
+Look (camera, film, print stock, frame, exposure, development, grain),
+Light (white balance as warm/cool and as red, green, blue; the filter;
+tone; the graduated and radial filters), Tone (the engine's tone curve
+with the equalizer's four bands as handles: drag, scroll for width,
+double-click to flatten), Lens (a real lens and its aperture, with what
+it does at that stop; the corrections) and Frame (straighten, keystone,
+trim). A histogram with the clipped shares, a live preview at the size
+shown, Actual size for grain, Original on the backslash key, undo and
+redo of settled states, a folder as a strip of thumbnails, Export, Apply
+to folder, recipes in and out (a recipe file, or any JPEG polajuice
+rendered), and Copy the command.
+
+Optional, and kept apart. 'make qt' builds it where Qt 6 or Qt 5.15 is
+installed (found through pkg-config) and says what to install where it
+is not; 'make install-qt' adds the program, its man page and a menu
+entry; 'make check-qt' tests it. 'make', 'make check', 'make install'
+and the release script do not know it exists: the engine and the tools
+are still C17 with no dependencies.
+
+Not a second implementation. The window holds a look as the recipe's
+key=value pairs and gives them to src/cli/look.c, the code behind
+'polajuice apply' and 'polajuice serve', so its export is the command
+line's to the byte - JPEG, PNG, from --set or from a recipe - which
+scripts/test_qt.sh checks. One C++ file (src/qt/polajuice_qt.cpp), no
+.ui, no resources; the engine's calls that are not re-entrant (its
+scratch pool, the raw decoder's lens note, the film lookup) all run on
+one worker thread, in turn, and only the newest look waiting is
+rendered. The sliders are checked against the engine's table of scene
+keys: a key the engine gains later gets a slider under its own name
+without a change here, and the self-test then says it wants a proper
+one.
+
+Tested without a display, on Qt's offscreen platform: the controls
+against the engine's ranges and resting values; the recipe and the
+command line the window writes; the lens menu and each lens's stops;
+undo and redo; the tone handles; exports against the CLI's bytes;
+refusals (an unknown lens, a film not in the library, a missing file);
+a screenshot that is a window; install and uninstall.
+
+Not in the window yet, and on the page: the wipe, the loupe, pinning a
+look as A, brackets and contact sheets, looks kept by name.
+
+Documentation: README (a section and a screenshot, docs/qt-window.jpg),
+the guide (section 7.9, the commands table, troubleshooting), a man
+page (polajuice-qt.1). release.sh ignores the binary and the moc file
+and lets the screenshot through.
+
+Also since 1.37.0: the Fujian 25mm's image circle ends further in
+(0.94 of the half-diagonal), so the corners of Micro Four Thirds go
+black as its reviews show them.

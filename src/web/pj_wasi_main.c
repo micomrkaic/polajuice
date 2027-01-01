@@ -275,11 +275,18 @@ int main(int argc, char **argv)
     if (argc >= 2 && !strcmp(argv[1], "develop")) return develop(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "lens")) return lens_info(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--list-cameras")) return list_cameras();
+    if (argc >= 2 && !strcmp(argv[1], "lenses")) {
+        /* the real lenses the glass key takes, as JSON */
+        static char json[65536];
+        if (!pj_glass_json(json, sizeof json)) return 1;
+        puts(json);
+        return 0;
+    }
     if (argc >= 2 && !strcmp(argv[1], "--version")) {
         printf("%s\n", pj_version_string());
         return 0;
     }
     if (argc >= 2 && (!strcmp(argv[1], "render") || !strcmp(argv[1], "tonecurve"))) return render(argc, argv);
-    fprintf(stderr, "modes: --list-cameras | --version | render ... | develop ... | lens IN\n");
+    fprintf(stderr, "modes: --list-cameras | --version | render ... | develop ... | lens IN | lenses\n");
     return 2;
 }

@@ -6,9 +6,10 @@
 
 _polajuice_cameras() { polajuice cameras 2>/dev/null | awk '/^[a-z0-9]/ {print $1}'; }
 _polajuice_films() { polajuice films 2>/dev/null | awk 'NF == 1 {print $1}'; }
+_polajuice_lenses() { polajuice lenses 2>/dev/null | awk '/^  [a-z]/ {print $1}'; }
 _polajuice_scene_flags() {
     echo "--temp --tint --red --green --blue --black --shadows --highlights --contrast --grad --gradangle --gradpos \
---radial --radialx --radialy --radialsize --denoise --sharpen --recover --grainamount --grainsize --quality --tone1 --tone1at --tone1width --tone2 --tone2at --tone2width --tone3 --tone3at --tone3width --tone4 --tone4at --tone4width --distortion --devignette \
+--radial --radialx --radialy --radialsize --denoise --sharpen --recover --grainamount --grainsize --quality --tone1 --tone1at --tone1width --tone2 --tone2at --tone2width --tone3 --tone3at --tone3width --tone4 --tone4at --tone4width --glass --aperture --distortion --devignette \
 --rotate --keystonev --keystoneh --trimx --trimy --trimw --trimh"
 }
 
@@ -17,7 +18,7 @@ _polajuice() {
     _init_completion 2>/dev/null || { COMPREPLY=(); cur=${COMP_WORDS[COMP_CWORD]}; prev=${COMP_WORDS[COMP_CWORD-1]}; words=("${COMP_WORDS[@]}"); cword=$COMP_CWORD; }
     local sub=${words[1]}
     if [ "$cword" -eq 1 ]; then
-        COMPREPLY=($(compgen -W "apply develop serve lut darktable curves cameras describe films inspect paths --help" -- "$cur"))
+        COMPREPLY=($(compgen -W "apply develop serve lut darktable curves cameras describe films lenses inspect paths --help" -- "$cur"))
         return
     fi
     case "$prev" in
@@ -28,6 +29,8 @@ _polajuice() {
         --grain) COMPREPLY=($(compgen -W "classic silver" -- "$cur")); return ;;
         --filter) COMPREPLY=($(compgen -W "yellow orange red green blue" -- "$cur")); return ;;
         --lens) COMPREPLY=($(compgen -W "auto none" -- "$cur")); return ;;
+        --glass) COMPREPLY=($(compgen -W "none $(_polajuice_lenses)" -- "$cur")); return ;;
+        --aperture) COMPREPLY=($(compgen -W "0 1.4 2 2.8 4 5.6 8 11 16 22" -- "$cur")); return ;;
         -o|--output|--recipe|--save-recipe) _filedir 2>/dev/null; return ;;
         --port) return ;;
         --web) _filedir -d 2>/dev/null; return ;;
@@ -49,6 +52,7 @@ _polajuice() {
             else _filedir -d 2>/dev/null; fi ;;
         describe) COMPREPLY=($(compgen -W "$(_polajuice_cameras)" -- "$cur")) ;;
         films) COMPREPLY=($(compgen -W "$(_polajuice_films)" -- "$cur")) ;;
+        lenses) COMPREPLY=($(compgen -W "$(_polajuice_lenses) --aperture --json" -- "$cur")) ;;
         inspect) _filedir 2>/dev/null ;;
     esac
 }
@@ -64,6 +68,8 @@ _superjuice() {
         --crop) COMPREPLY=($(compgen -W "camera full" -- "$cur")); return ;;
         --grain) COMPREPLY=($(compgen -W "classic silver" -- "$cur")); return ;;
         --filter) COMPREPLY=($(compgen -W "yellow orange red green blue" -- "$cur")); return ;;
+        --glass) COMPREPLY=($(compgen -W "none $(_polajuice_lenses)" -- "$cur")); return ;;
+        --aperture) COMPREPLY=($(compgen -W "0 1.4 2 2.8 4 5.6 8 11 16 22" -- "$cur")); return ;;
         -o|--output|--recipe) _filedir 2>/dev/null; return ;;
     esac
     if [[ "$cur" == -* ]]; then

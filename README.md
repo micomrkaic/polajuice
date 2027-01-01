@@ -39,6 +39,7 @@ make                 # polajuice, superjuice, libpolajuice.a (C17, no dependenci
 make check           # the test suite
 make install         # to ~/.local: binaries, data, man pages, and the film library
 make guide           # rebuild docs/GUIDE.pdf and its pictures (python3, Chrome)
+make qt              # optional: polajuice-qt, the desktop window (needs Qt 6 or 5)
 ```
 
 `make install` puts `polajuice`, `superjuice` and `super8ify` in
@@ -86,7 +87,7 @@ One command, movie in, vintage movie out:
 superjuice drives FFmpeg itself (decoding, H.264 encoding at `--crf 18`
 by default, audio passthrough); it needs `ffmpeg` on PATH and tells you
 so if it is missing. All the stills options apply: `-f` for the film,
-`--develop`, `--crop`, `--age`, `--grain`, `--grainamount`, `--grainsize`, `--edge`, `--strength`,
+`--develop`, `--crop`, `--age`, `--grain`, `--grainamount`, `--grainsize`, `--glass`, `--aperture`, `--edge`, `--strength`,
 `--seed`, `-o` for an explicit output path. For custom pipelines (different codecs, filters, no
 re-encode of your choosing), plumbing mode remains: with no input file,
 superjuice reads YUV4MPEG2 on stdin and writes it on stdout, and the
@@ -267,6 +268,82 @@ docs/PRESET_SOURCES.md) where you left them at zero - `polajuice
 inspect` shows what it would set, and the page offers it as *apply
 profile*. Cross-processing on a black-and-white camera is dropped with
 a note (nothing to cross), and the page greys it out.
+
+### A real lens: `--glass`
+
+A camera here has always had a lens of its own: a softness and a vignette
+that belong to the format. `--glass NAME` puts a particular lens on
+instead, with what that lens does at the aperture it is set to.
+
+```sh
+polajuice lenses
+polajuice lenses rokkor
+polajuice apply photo.jpg -c 35mm-negative --glass rokkor-50 -o rokkor.jpg
+polajuice apply photo.jpg -c bw-35 --glass helios-44 --aperture 2.8 -o helios.jpg
+polajuice apply photo.jpg -c 35mm-slide --glass kinon -o petzval.jpg
+```
+
+Twenty lenses: the Minolta MD Rokkor 50mm f/1.7, the Helios-44-2 and
+Helios-40-2, the yellowed Super-Takumar 50mm f/1.4, the Nikkor and Canon
+FD 50mm f/1.4, the Jena Tessar, two Industars, the Domiplan triplet, the
+Mir-1B, the Summicron as a well-corrected reference, the Jupiter-8 and
+Jupiter-3 Sonnars, the Holga's plastic meniscus, two Fujian C-mount
+television lenses on sensors several times the size they were made for,
+and three projection lenses with no diaphragm - a Meyer Kinon Petzval, a
+Meopta Meostigmat f/1.3 and the Pentacon AV slide-projector triplet.
+
+What a lens brings, and where it sits in the chain (after the light and
+the filter, before the film):
+
+| | |
+|---|---|
+| distortion | barrel or pincushion, the corners kept on the frame |
+| falloff | stops lost at the corner *and* at half field, per aperture, so the shape is right: wide open it spreads, a stop down it has retreated to the corners |
+| softness | a blur that grows from center to edge, from the lens's lines per millimetre; diffraction softens it again at f/16 |
+| glow | the halo of spherical aberration wide open; a third of it is left a stop down |
+| swirl | the tangential smear of astigmatism and field curvature toward the edge |
+| color fringes | red and blue magnified differently from green; and blue focusing wider than green wide open |
+| veil | veiling glare: a share of the frame's light laid over everything, most from bare glass |
+| cast | the color of the glass (the Takumar's browned thorium element) |
+| image circle | where it ends, for a lens on a bigger format than its own |
+
+`--aperture F` sets the f-number; 0, the default, is wide open, where a
+lens has the most character. `polajuice lenses NAME` prints the lens stop
+by stop:
+
+```
+Helios-44-2 58mm f/2  (--glass helios-44)
+  stop by stop
+    f/     corners    half field   center    edge      glow    swirl
+           (stops)    (stops)      (l/mm)    (l/mm)    (%)
+    2      -1.67      -0.49        38        20        16.0    1.80
+    2.8    -0.85      -0.08        46        29        5.8     1.57
+    4      -0.46      -0.08        50        33        2.0     1.40
+    8      -0.43      -0.08        53        37        0.2     1.20
+```
+
+The figures are measurements where measurements exist and say so where
+they do not. Each lens has a grade: **A**, its distortion, falloff and
+color fringes measured on its own format (the Lensfun database) and its
+resolution from the factory specification; **B**, some of that; **C**,
+none - the TV and projection lenses mostly, described from published
+accounts and the optical design. `docs/PRESET_SOURCES.md` has the table,
+lens by lens, and how each calibration became one number.
+
+Two limits, both stated rather than hidden. A photograph already taken
+has no depth, so depth of field and the shape of out-of-focus highlights
+are not emulated: this is what a lens does to a flat subject. And a lens
+is described on one format - its own, or for a TV lens the larger one
+people put it on - and the picture is taken to be that whole frame.
+
+The named lens replaces the camera's own softness and vignette; the
+format's resolving power and everything the film does stay. It is in the
+recipe (`glass=helios-44`, `aperture=2.8`), in superjuice and
+`super8ify.sh` (`GLASS=`, `APERTURE=`), on the page (*Real lens*, with
+the aperture's stops and a bracket across all twenty), and in the Qt
+window's *Lens* tab. A LUT or darktable style made from a look carries
+the lens's cast and nothing else of it, since nothing else of a lens is
+a color.
 
 ### Looks for other programs: 3D LUTs and darktable styles
 
@@ -503,6 +580,9 @@ A render decomposes the way a film workflow does:
           -> halation (`--halation`), on the real highlights
           -> scene shoulder (rolls the top stop in; 8-bit input skips
              this stage and renders as before)
+          -> L (a real lens, `--glass`: distortion, falloff, softness,
+                glow, swirl, fringes, veil, cast - in place of the
+                camera's own softness and vignette)
     image -> F (film color transform, a measured .cube LUT)
           -> E (development edge effects, `--edge`: developer exhaustion
                 at boundaries - border, fringe and Eberhard effects)
@@ -795,6 +875,58 @@ which the test suite checks. The server binds 127.0.0.1 only; a custom
 .cube loaded in the page still renders in wasm, since the server has
 no file for it.
 
+### `polajuice-qt`: the same engine in a desktop window
+
+![polajuice-qt: a photograph through a Helios-44-2, the lens tab open](docs/qt-window.jpg)
+
+The page needs a browser and, for speed, a server beside it. `polajuice-qt`
+is the third way in: a Qt window with the engine linked into it.
+
+```sh
+make qt
+./polajuice-qt ~/Pictures/raw
+make install-qt
+```
+
+It needs Qt's development files and a C++17 compiler (Debian and Ubuntu:
+`apt install qt6-base-dev`; Fedora: `dnf install qt6-qtbase-devel`; macOS:
+`brew install qt`); Qt 6 is preferred and Qt 5.15 will do (the tests pass on both). It is
+optional and nothing else depends on it: `make`, `make check` and the
+release are as they were, still C17 with no dependencies. `make install-qt`
+adds the program, its man page and an entry for the applications menu.
+
+What it is: the picture, and beside it the look in five tabs in the order
+the light meets them - *Look* (camera, film, print stock, frame, exposure,
+development, grain), *Light* (white balance both ways, the filter, tone,
+the graduated and radial filters), *Tone* (the engine's tone curve with
+the equalizer's four bands as handles to drag), *Lens* (a real lens and
+its aperture, and the corrections) and *Frame* (straighten, keystone,
+trim). Every slider has a box to type in, says what it does when the
+pointer rests on it, and goes back to rest on a double-click of its name.
+Above the tabs, the histogram and the share of the picture clipped. The
+preview follows the controls at the size the window shows; *Actual size*
+renders in full for judging grain; *Original*, or the backslash key held,
+shows the file as it came. Undo and redo are steps of settled states, as
+on the page. *Open folder* puts a folder's photographs in a strip;
+*Export* writes the full-size JPEG or PNG; *Apply to folder* renders a
+whole folder with the look, each result beside its source as
+`NAME_CAMERA.jpg`.
+
+What it is not: a second implementation. The window holds a look as the
+recipe's key=value pairs and hands them to the code the command line and
+`polajuice serve` use (`src/cli/look.c`), so an export from the window is
+the CLI's export to the byte, and `make check-qt` holds it to that. A
+look made in the window is saved as a recipe and replayed anywhere
+(`polajuice apply IN --recipe look.recipe`, `superjuice`, the page); a
+recipe from anywhere, or any JPEG polajuice rendered, loads into the
+window. *Copy the command* gives the `polajuice apply` line for the
+picture on view. A control the engine gains later appears in the window
+without being asked for, under its key's name, because the sliders are
+checked against the engine's own table of keys.
+
+Not in it yet, and on the page: the wipe, the loupe, pinning a look as A,
+brackets and contact sheets, kept looks by name.
+
 ## Speed
 
 Every image stage runs in row bands on one thread per core (POSIX
@@ -1035,6 +1167,7 @@ measured on what is left.
 | `--trimx`, `--trimy` | while `--trimw` or `--trimh` is 0 |
 | `--gradangle`, `--gradpos`; `--radialx`, `--radialy`, `--radialsize` | while `--grad`; `--radial` is 0 |
 | `--tone1at`, `--tone1width` (and 2, 3, 4) | while that band's `--tone1` is 0: to the bit |
+| `--aperture` | without `--glass`; on a lens with no diaphragm (the projection lenses, the Holga) |
 
 ### D. What is actually independent
 

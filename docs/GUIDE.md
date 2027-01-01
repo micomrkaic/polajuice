@@ -384,6 +384,11 @@ polajuice's toy camera *adds* a heavy vignette and blurred corners. Correct
 the faults of your own lens first, then let the chosen camera put its own
 in.
 
+You can also choose the lens itself. Twenty real ones are built in, from
+the standard lens of a 1977 Minolta to the lens of a cinema projector,
+each with the faults it really has
+([section 6.16](#616-a-real-lens---glass-and---aperture)).
+
 # 3. The digital photograph
 
 ## 3.1 A sensor counts light
@@ -1448,6 +1453,143 @@ tools for simpler jobs: all four bands raised together are an exposure
 change, and a cut on the left with a lift on the right is contrast
 ([section 9.1](#91-controls-that-are-the-same-control)).
 
+## 6.16 A real lens: `--glass` and `--aperture`
+
+**What it is.** So far the camera's lens has been a generic one: a little
+softness and a little darkening of the corners that suit the format.
+`--glass` replaces it with a particular lens, and that lens brings its
+own faults. They are what people mean when they say an old lens has
+*character*.
+
+| The fault | What you see |
+|---|---|
+| **Falloff** (vignetting) | darker corners. Strongest with the lens wide open; mostly gone two stops down |
+| **Softness** | less detail toward the edges than in the middle |
+| **Glow** | a soft halo around everything bright, like a thin mist. Only near the widest aperture |
+| **Swirl** | toward the edges, detail is smeared around the center, as if the picture were turning |
+| **Distortion** | straight lines near the edge bow outward (barrel) or inward (pincushion) |
+| **Color fringes** | a thin red, blue or purple outline on hard edges |
+| **Veil** (flare) | blacks that are not quite black: stray light bouncing between the glass surfaces |
+| **Cast** | a tint over the whole picture, from the glass itself |
+
+```sh
+polajuice apply cat.jpg -c 35mm-negative -o lens-none.jpg
+polajuice apply cat.jpg -c 35mm-negative --glass rokkor-50 -o lens-rokkor.jpg
+polajuice apply cat.jpg -c 35mm-negative --glass rokkor-50 --aperture 8 -o lens-rokkor-f8.jpg
+```
+
+| no lens named | `--glass rokkor-50` (wide open, f/1.7) | the same at `--aperture 8` |
+|:-:|:-:|:-:|
+| ![The camera's own lens](guide/img/lens-none.jpg) | ![A Minolta Rokkor wide open](guide/img/lens-rokkor.jpg) | ![The Rokkor at f/8](guide/img/lens-rokkor-f8.jpg) |
+
+The middle picture is a Minolta MD Rokkor 50mm f/1.7 at its widest
+aperture: the corners are nearly two stops darker and the picture has
+lost a little bite. At f/8 the same lens is clean. That is how real
+lenses behave, and it is the whole reason photographers "stop down".
+
+**The aperture.** `--aperture` takes the f-number
+([section 2.2](#22-exposure-three-ways-to-get-one-stop)): 1.7, 2, 2.8, 4,
+5.6, 8, 11, 16. Left out, or 0, it means *wide open*, the lens's smallest
+f-number, where it has the most character. Each step along that row is
+one stop and clears roughly half of what is left of the glow and the dark
+corners. At the far end (f/16, f/22) the picture softens again slightly,
+everywhere at once: that is diffraction, and no lens escapes it. The
+brightness of the picture does not change with `--aperture`; a camera's
+meter would have compensated, and so does polajuice. Use `--ev` for
+brightness.
+
+```sh
+polajuice apply beach.jpg -c 35mm-slide --glass helios-44 -o lens-helios.jpg
+polajuice apply beach.jpg -c 35mm-slide --glass kinon-50 -o lens-kinon.jpg
+polajuice apply beach.jpg -c 35mm-slide --glass fujian-25 -o lens-fujian.jpg
+polajuice apply beach.jpg -c 35mm-slide --glass holga -o lens-holga.jpg
+```
+
+| `helios-44` | `kinon-50` |
+|:-:|:-:|
+| ![A Helios-44-2 wide open](guide/img/lens-helios.jpg) | ![A projector's Petzval lens](guide/img/lens-kinon.jpg) |
+| **`fujian-25`** | **`holga`** |
+| ![A television lens on a sensor too big for it](guide/img/lens-fujian.jpg) | ![A single plastic lens](guide/img/lens-holga.jpg) |
+
+Four stronger characters. The Helios is the Soviet lens famous for its
+swirl. The Kinon is a lens from a 1930s cinema projector: sharp in the
+middle and nowhere else. The Fujian was made for a security camera and is
+shown on a sensor several times too large for it, so its image runs out
+before the corners. The Holga's lens is one piece of molded plastic.
+
+**The lenses.** `polajuice lenses` prints this list; any part of a name
+that fits only one lens will do (`--glass rokkor`, `--glass kinon`).
+
+| `--glass` | The lens | Apertures | What it looks like | Data |
+|---|---|---|---|:-:|
+| `rokkor-50` | Minolta MD Rokkor 50mm f/1.7 | f/1.7 to 16 | gentle glow and dark corners wide open, clean by f/4 | B |
+| `helios-44` | Helios-44-2 58mm f/2 | f/2 to 16 | sharp low-contrast center, swirling edges, warm | A |
+| `helios-40` | Helios-40-2 85mm f/1.5 | f/1.5 to 22 | a glowing f/1.5 and the strongest swirl | A |
+| `takumar-50` | Super-Takumar 50mm f/1.4 | f/1.4 to 16 | soft at f/1.4, with the yellow cast of aged thorium glass | B |
+| `nikkor-50` | Nikkor 50mm f/1.4 AI-S | f/1.4 to 16 | very dark corners at f/1.4, nearly even by f/4 | B |
+| `canon-fd-50` | Canon FD 50mm f/1.4 S.S.C. | f/1.4 to 16 | like the Nikkor; its corners open up more slowly | B |
+| `tessar-50` | Carl Zeiss Jena Tessar 50mm f/2.8 | f/2.8 to 22 | crisp in the middle, the edges arriving by f/8 | B |
+| `industar-50` | Industar-50-2 50mm f/3.5 | f/3.5 to 16 | a slow, sharp pancake with dark corners | A |
+| `industar-61` | Industar-61 L/Z 50mm f/2.8 | f/2.8 to 16 | even sharpness, and a visible barrel curve | A |
+| `domiplan` | Meyer-Optik Domiplan 50mm f/2.8 | f/2.8 to 22 | three elements: sharp middle, soft glowing corners | B |
+| `mir-1` | Mir-1B 37mm f/2.8 | f/2.8 to 16 | a wide angle whose corners never quite clear | A |
+| `summicron-50` | Leica Summicron-M 50mm f/2 | f/2 to 16 | the reference: a little falloff and almost nothing else | B |
+| `jupiter-8` | Jupiter-8 50mm f/2 | f/2 to 22 | gentle and warm, soft at the edges, little flare | B |
+| `jupiter-3` | Jupiter-3 50mm f/1.5 | f/1.5 to 22 | a veil of glow over a sharp core | B |
+| `holga` | Holga 60mm f/8 | one | a small sharp middle, smeared dark corners, color on every edge | C |
+| `fujian-35` | Fujian 35mm f/1.7 television lens | f/1.7 to 16 | a sharp island in the middle, the rest curving away | B |
+| `fujian-25` | Fujian 25mm f/1.4 television lens | f/1.4 to 16 | black corners, heavy flare, strong swirl | C |
+| `kinon-50` | Meyer Kinon Superior 50mm f/1.6 | one | a projector's lens: sharp center, everything else in rotation | C |
+| `meostigmat-50` | Meopta Meostigmat 50mm f/1.3 | one | a cinema projector's lens: glow everywhere | C |
+| `pentacon-av-80` | Pentacon AV 80mm f/2.8 | one | a slide projector's lens: a painterly glow | C |
+
+"One" aperture means the lens has no diaphragm: projection lenses never
+needed one, and the Holga's is fixed. `--aperture` does nothing there.
+
+**How much of this is real.** The last column says. **A**: the lens's
+distortion, falloff and color fringes were measured on photographs taken
+with it, and its sharpness is the figure its factory published. **B**:
+some of that was measured and the rest comes from published tests.
+**C**: nobody has published bench measurements, so the lens is built from
+written descriptions and from what its optical design does. To see the
+numbers for one lens, aperture by aperture:
+
+```sh
+polajuice lenses helios-44
+```
+
+```text
+  stop by stop
+    f/     corners    half field   center    edge      glow    swirl
+           (stops)    (stops)      (l/mm)    (l/mm)    (%)
+    2      -1.67      -0.49        38        20        16.0    1.80
+    2.8    -0.85      -0.08        46        29        5.8     1.57
+    4      -0.46      -0.08        50        33        2.0     1.40
+    8      -0.43      -0.08        53        37        0.2     1.20
+```
+
+Read the first row as: at f/2 the corners are 1.67 stops darker than the
+center, the lens separates 38 lines per millimetre in the middle of the
+film and 20 at the edge, and 16% of the light is in the glow.
+
+**What it cannot do.** A photograph that has already been taken is flat:
+polajuice cannot know how far away anything was. So it cannot change what
+is in focus, blur a background, or draw the soap-bubble highlights some
+of these lenses are loved for. It shows what the lens does to the picture
+as it stands. Two smaller points: each lens is treated as if it were on
+the format it belongs to, whatever camera you choose; and a named lens
+*replaces* the camera's own softness and vignette, so `toy-camera-120`
+with `--glass summicron-50` is a toy camera with a very good lens.
+
+**When.** For a portrait, a fast lens wide open (`rokkor-50`,
+`jupiter-3`, `helios-40`): the dark corners and the glow draw the eye to
+the middle and flatter skin. For a landscape or a building, a lens at f/8,
+or none: you want the corners. For something dreamlike, the projector and
+television lenses. Sharpness differences are small on a small picture and
+plain on a large one, so judge them at full size; falloff, glow, swirl
+and cast show at any size. And one lens per set of pictures: a real
+photographer did not change lens between frames of the same subject.
+
 # 7. Working: files, recipes, the page, movies, other programs
 
 ## 7.1 Files and names
@@ -1535,7 +1677,8 @@ polajuice serve photos-folder --port 8080
 ```
 
 Open <http://localhost:8000> (or the port you chose). The page is the
-whole program with a face. The server only listens to your own computer;
+whole program with a face. (There is also a desktop window with the same
+controls and no browser: [section 7.9](#79-the-desktop-window-polajuice-qt).) The server only listens to your own computer;
 nothing is reachable from the network.
 
 What is on it:
@@ -1574,6 +1717,11 @@ What is on it:
   exposures, nine amounts of grain…) in a grid. Click the one you want.
 - **Contact sheet**: the same grid, but one cell per film stock the camera
   takes. It answers "which film?" in one look.
+- **Real lens**: the twenty lenses of
+  [section 6.16](#616-a-real-lens---glass-and---aperture) in a menu, the
+  aperture beside it, and a line saying what that lens does at that
+  aperture. The bracket can step the aperture, or show all twenty lenses
+  as a contact sheet.
 - **Recipe and command**: the current look as text, and the exact
   `polajuice apply` line that makes it. Copy either.
 - **Kept looks**: name the current look and it is saved as a recipe file
@@ -1617,7 +1765,12 @@ installed. It is driven by a few variables:
 ```text
 super8ify clip.mov
 AGE=0.6 GRAINAMOUNT=1.5 SOUND=silent super8ify clip.mov
+GLASS=kinon-50 super8ify clip.mov
 ```
+
+The last line puts the whole film through a projector's lens; a real
+lens and its aperture work on movies exactly as on stills
+(`superjuice clip.mp4 -c super8 --glass helios-44`).
 
 `man superjuice` and `man super8ify` list everything.
 
@@ -1725,6 +1878,58 @@ as well as, drawing them. The table ends with the tone curve itself: the
 output for a gray at each half stop, with the tone controls at rest and
 as set.
 
+## 7.9 The desktop window: `polajuice-qt`
+
+The page of [section 7.4](#74-the-workspace-page) lives in a browser.
+If you would rather have an ordinary program with a window, there is one:
+
+```text
+make qt
+polajuice-qt photos-folder
+```
+
+`make qt` needs the Qt toolkit's development files, which `make` alone
+does not (on Debian or Ubuntu, `apt install qt6-base-dev`; on Fedora,
+`dnf install qt6-qtbase-devel`; on a Mac, `brew install qt`).
+`make install-qt` then puts the program in your applications menu.
+
+The window shows the picture, and beside it the controls of
+[chapter 6](#6-the-controls-one-by-one) in five tabs, in the order the
+light meets them:
+
+| Tab | What is on it |
+|---|---|
+| **Look** | camera, film, print stock, frame shape; strength, exposure, development, halation, age, edge effects; grain |
+| **Light** | white balance (as warm/cool and magenta/green, and as red, green, blue), the filter, black point, shadows, contrast, highlights, the graduated and radial filters |
+| **Tone** | the tone curve, with the four bands of the equalizer as handles you drag |
+| **Lens** | a real lens and its aperture; correction of your own lens; sharpening and noise |
+| **Frame** | straighten, keystone, trim |
+
+A few things worth knowing on the first day:
+
+- Rest the pointer on any control and it says what it does.
+- Every slider has a box beside it for typing an exact value, and a
+  double-click on the slider's *name* puts it back to rest.
+- Hold the `\` key (backslash) to see the original; let go to see the look.
+- **Actual size** shows the picture at full size, one pixel to one pixel.
+  Use it before judging grain or sharpness; drag to move about.
+- **Ctrl+Z** undoes, **Ctrl+Shift+Z** redoes.
+- **Open folder** puts all of a folder's pictures in a strip at the
+  bottom. Click through them: the look stays, the picture changes.
+- **Export** writes the finished picture at full size. **Apply to
+  folder** does it for every picture in a folder, each saved beside its
+  original with the camera's name added, and never over an original.
+- **Save recipe** writes the look to a small text file; **Load recipe**
+  reads one back, or reads the look out of any picture polajuice made.
+- **Copy the command** gives you the `polajuice apply` line that makes
+  the picture you are looking at, for the day you want to do it to five
+  hundred of them.
+
+The window and the command line are the same program underneath. A
+picture exported from the window is identical, to the last byte, to the
+one the copied command writes. The window does not yet have the page's
+wipe, loupe, brackets and contact sheets; for those, use the page.
+
 # 8. Style
 
 The controls are the easy part. This chapter is about deciding what to do
@@ -1783,7 +1988,8 @@ camera and film, try removing each in turn.
 | Family, parties, pets | `polaroid-600`, `disposable-flash` | the look of the album they belong in |
 | Architecture | `bw-35` with `--edge`, or `35mm-slide` | crisp edges, corrected verticals |
 | Travel, nostalgia | `midcentury-rangefinder`; Kodachrome | the color of the old magazines |
-| Something dreamlike | `polaroid-sx70`, `toy-camera-120`, `autochrome` | softness, vignette, uncertain color |
+| Something dreamlike | `polaroid-sx70`, `toy-camera-120`, `autochrome`; `--glass kinon-50` | softness, vignette, uncertain color |
+| A portrait with an old lens's look | any camera with `--glass jupiter-3` or `--glass helios-44` | dark corners and a little glow bring the eye to the face |
 
 Match the film to the light as well as the subject. Hard, contrasty light
 wants a gentle film (negative, or a pull). Flat, gray light wants a
@@ -2054,7 +2260,10 @@ the tone equalizer, no separate curves for red, green and blue, no
 brushes or masks beyond the grad and the radial, no retouching, no resizing, no layers,
 no merging of exposures or panoramas, and its output is always sRGB.
 Luminance noise reduction is absent too: film grain is the intended
-answer to it.
+answer to it. And it cannot change what is in focus: a real lens
+([section 6.16](#616-a-real-lens---glass-and---aperture)) is emulated for
+everything except depth of field, which a finished photograph no longer
+contains.
 
 For those, use a general editor (darktable, RawTherapee and GIMP are
 free) and connect the two: develop there and apply the look here, or
@@ -2082,12 +2291,14 @@ recipe format.
 | `polajuice cameras` | lists the cameras |
 | `polajuice describe CAMERA` | one camera in detail |
 | `polajuice films [NAME]` | lists the film library, or the stocks matching NAME |
+| `polajuice lenses [NAME]` | lists the real lenses, or shows one stop by stop (`--aperture F` adds a stop to the table, `--json` prints the list for a program) |
 | `polajuice inspect FILE` | what a file is; a render's recipe; a raw file's lens and clipping |
 | `polajuice curves -c CAMERA -o NAME.svg` | charts what a look does to tone and color |
 | `polajuice lut -c CAMERA -o NAME.cube` | the look's color as a LUT |
 | `polajuice darktable -c CAMERA -o NAME` | the look as a darktable style |
 | `polajuice paths` | where films, prints and the page are found |
 | `polajuice --help` | the short reference; `man polajuice` has the long one |
+| `polajuice-qt [PHOTO or FOLDER]` | the desktop window ([section 7.9](#79-the-desktop-window-polajuice-qt)); built with `make qt` |
 
 **The look**
 
@@ -2141,6 +2352,13 @@ recipe format.
 | `--tone1`, `--tone2`, `--tone3`, `--tone4` | −2 to 2 stops | 0 | each band's lift (plus) or cut (minus) |
 | `--tone1at`, `--tone2at`, `--tone3at`, `--tone4at` | −8 to 4 | −4, −2, 0, 2 | each band's center, in stops from middle gray |
 | `--tone1width`, `--tone2width`, `--tone3width`, `--tone4width` | 0.3 to 3 stops | 1 | each band's width |
+
+**A real lens**
+
+| Option | Values | Default | Meaning |
+|---|---|---|---|
+| `--glass` | a lens from `polajuice lenses`, or `none` | `none` | take the picture through that lens |
+| `--aperture` | an f-number: 1.4, 2, 2.8, 4, 5.6, 8, 11, 16, 22 | 0 (wide open) | the aperture the lens is set to |
 
 **Lens and framing**
 
@@ -2206,6 +2424,12 @@ record.
 
 **Depth of field.** The range of distances that look sharp.
 
+**Diffraction.** The slight softening of the whole picture at very small
+apertures (f/16, f/22), from light bending at the edge of the opening.
+
+**Distortion.** Straight lines near the edge of the frame drawn curved:
+outward is barrel, inward is pincushion.
+
 **Dynamic range.** The span, in stops, between the brightest and the
 darkest tone a medium can record.
 
@@ -2214,8 +2438,16 @@ place.
 
 **Exposure.** The amount of light recorded.
 
+**Falloff.** See Vignette.
+
+**Flare, veil.** Stray light reflected between the glass surfaces of a
+lens, which lifts the blacks. Lens coatings reduce it.
+
 **Gamma, encoding.** The curve that converts linear light to stored
 values, giving dark tones more of the available levels.
+
+**Glow.** A soft halo around bright areas from a lens used near its
+widest aperture (spherical aberration). Not halation, which is the film's.
 
 **Grain.** The visible clumping of the silver or dye that forms a film
 image.
@@ -2245,6 +2477,9 @@ halfway between black and white.
 
 **Negative.** Film that records tones reversed, to be printed.
 
+**Petzval.** An 1840 lens design, sharp in the center and blurred and
+swirling toward the edges; common in old projectors.
+
 **Print stock.** The paper or film a negative was printed on.
 
 **Pull, push.** Shortened or extended development, to compensate for
@@ -2264,6 +2499,9 @@ dark ends.
 **sRGB.** The standard color space of screens and the web.
 
 **Stop.** A factor of two in light.
+
+**Swirl.** Detail toward the edge of the frame smeared around the
+center, from a lens's astigmatism and curved field.
 
 **Vignette.** Darkening toward the corners.
 
@@ -2286,6 +2524,7 @@ under a given light.
 | `--halation` changes nothing | no bright areas, or a camera without halation | try `cinestill-night`; use a raw file |
 | `--develop` changes nothing | an instant camera | instant film develops itself |
 | the result differs a little from this guide's picture | you have the film library and the guide was made without it | nothing: yours is the real film |
+| `make qt: Qt's development files were not found` | the Qt toolkit is not installed | install it ([section 7.9](#79-the-desktop-window-polajuice-qt)); everything else works without it |
 | the page says the port is in use | another program has port 8000 | `polajuice serve --port 8080` |
 | the style does not appear in darktable | it has to be imported once | darktable's styles panel, *import* |
 | grain invisible after resizing | shrinking averaged it away | resize first, then apply the look |

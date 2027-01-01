@@ -318,6 +318,53 @@ await elems["render"].handlers["click"]();
 if (elems["status"].className === "error")
   throw new Error("print render failed: " + elems["status"].textContent);
 console.log("print axis in-page ok (selector separate, render passes)");
+// 1.37: the real lens. The menu is filled from the engine's table; a lens
+// goes into the recipe and the command by name; the aperture menu holds
+// that lens's stops; a recipe puts both back; a lens this engine does not
+// have is said so and left off
+{
+  const names = elems["glass"].children.flatMap(n => n.children?.length ? n.children : [n]).map(o => o.value ?? "");
+  if (names.length < 21 || names[0] !== "none" || !names.includes("rokkor-50") || !names.includes("kinon-50"))
+    throw new Error("lens menu: " + names.join(" "));
+  if (!/\nglass=none\naperture=0\n/.test(elems["recipe"].value)) throw new Error("recipe at rest lacks the lens keys:\n" + elems["recipe"].value);
+  if (/--glass|--aperture/.test(elems["cli"].textContent)) throw new Error("CLI line names a lens at rest: " + elems["cli"].textContent);
+  elems["glass"].value = "helios-44";
+  elems["glass"].handlers["change"]();
+  const stops = elems["aperture"].options.map(o => o.value);
+  if (stops[0] !== "0" || !stops.includes("2.8") || !stops.includes("16") || stops.includes("1.4")) throw new Error("aperture menu for the Helios: " + stops);
+  if (!/\nglass=helios-44\naperture=0\n/.test(elems["recipe"].value)) throw new Error("recipe with a lens:\n" + elems["recipe"].value);
+  if (!/--glass helios-44\b/.test(elems["cli"].textContent) || /--aperture/.test(elems["cli"].textContent)) throw new Error("CLI line with a lens: " + elems["cli"].textContent);
+  if (!/At f\/2: corners 1\.7 stops down, 38\/20 lines\/mm/.test(elems["glassinfo"].textContent) || !/swirl/.test(elems["glassinfo"].textContent))
+    throw new Error("lens note: " + elems["glassinfo"].textContent);
+  elems["aperture"].value = "8";
+  elems["aperture"].handlers["change"]();
+  if (!/\naperture=8\n/.test(elems["recipe"].value) || !/--glass helios-44 --aperture 8\b/.test(elems["cli"].textContent)) throw new Error("aperture 8: " + elems["cli"].textContent);
+  if (!/At f\/8: corners 0\.4 stops down, 53\/37 lines/.test(elems["glassinfo"].textContent) || /At f\/8: [^.]*swirl/.test(elems["glassinfo"].textContent)) throw new Error("lens note at f/8: " + elems["glassinfo"].textContent);
+  if (elems["apertureval"].textContent !== "f/8") throw new Error("aperture label: " + elems["apertureval"].textContent);
+  await elems["render"].handlers["click"]();
+  if (elems["status"].className === "error") throw new Error("render through a lens failed: " + elems["status"].textContent);
+  /* a projection lens has one aperture, and the one set does not survive it */
+  elems["glass"].value = "kinon-50";
+  elems["glass"].handlers["change"]();
+  if (elems["aperture"].options.length !== 1 || !elems["aperture"].disabled || !/\naperture=0\n/.test(elems["recipe"].value))
+    throw new Error("a projection lens's aperture menu: " + elems["aperture"].options.map(o => o.value));
+  /* a recipe puts lens and stop back, in that order: through the load
+   * button, as a file would come */
+  const load = async text => {
+    await elems["loadrecipe"].handlers["change"]({ target: { files: [{ name: "a.recipe", arrayBuffer: async () => new TextEncoder().encode(text).buffer }], value: "" } });
+  };
+  await load(elems["recipe"].value.replace("glass=kinon-50", "glass=rokkor-50").replace("aperture=0", "aperture=4"));
+  if (elems["glass"].value !== "rokkor-50" || elems["aperture"].value !== "4" || elems["aperture"].disabled) throw new Error("recipe applied: " + elems["glass"].value + " " + elems["aperture"].value);
+  if (!/\nglass=rokkor-50\naperture=4\n/.test(elems["recipe"].value)) throw new Error("recipe after loading one:\n" + elems["recipe"].value);
+  await load(elems["recipe"].value.replace("glass=rokkor-50", "glass=leitz-thambar"));
+  if (elems["glass"].value !== "none") throw new Error("an unknown lens was kept: " + elems["glass"].value);
+  if (!/leitz-thambar/.test(elems["status"].textContent)) throw new Error("an unknown lens was not said: " + elems["status"].textContent);
+  /* a recipe from before the lens existed leaves no lens on */
+  elems["glass"].value = "holga"; elems["glass"].handlers["change"]();
+  await load(elems["recipe"].value.split("\n").filter(l => !/^(glass|aperture)=/.test(l)).join("\n"));
+  if (elems["glass"].value !== "none" || !/\nglass=none\n/.test(elems["recipe"].value)) throw new Error("an old recipe kept the lens: " + elems["glass"].value);
+  console.log("real lens in-page: menu from the engine, stops per lens, recipe and command by name");
+}
 // 1.36: undo and redo. A settled state of the controls is a step; undo puts
 // the one before it back through the recipe; a change that has not settled
 // yet is still its own step; a new change forgets what was undone

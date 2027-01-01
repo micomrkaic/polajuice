@@ -28,12 +28,12 @@ ifeq ($(shell uname -s),Darwin)
 CPPFLAGS += -D_DARWIN_C_SOURCE
 endif
 
-CORE_SRC = src/core/image.c src/core/image_io.c src/core/lut3d.c src/core/presets.c src/core/pipeline.c src/core/parallel.c src/core/jpegenc.c src/core/recipe.c src/core/rawdec.c src/core/lensdb.c src/core/stb_impl.c
+CORE_SRC = src/core/image.c src/core/image_io.c src/core/lut3d.c src/core/presets.c src/core/pipeline.c src/core/parallel.c src/core/jpegenc.c src/core/recipe.c src/core/rawdec.c src/core/lensdb.c src/core/glass.c src/core/stb_impl.c
 CORE_OBJ = $(CORE_SRC:.c=.o)
 CLI_OBJ = src/cli/filmlib.o src/cli/recipe.o src/cli/look.o src/cli/serve.o src/cli/heic.o src/cli/dtstyle.o src/cli/curves.o
 ALL_OBJ = $(CORE_OBJ) src/cli/main.o $(CLI_OBJ) src/movie/superjuice.o tests/test_core.o
 
-.PHONY: all clean clean-wasm check check-wasm install install-files install-luts install-dev uninstall fetch-luts fetch-polaroid-lut wasm serve guide
+.PHONY: all clean clean-wasm check check-wasm qt check-qt install-qt install install-files install-luts install-dev uninstall fetch-luts fetch-polaroid-lut wasm serve guide
 
 all: polajuice superjuice libpolajuice.a
 
@@ -60,6 +60,38 @@ check: tests/test_core
 	sh scripts/test_serve.sh
 	sh scripts/test_install.sh
 	python3 tools/build_guide.py --check
+
+# The Qt front end: optional, built only on request ('make qt') and only
+# where Qt's development files are (Qt 6, or Qt 5.15; found
+# through pkg-config). One C++ file on the same library and the same look
+# code as the command line. 'make check-qt' runs it without a display.
+QT_PKG := $(shell pkg-config --exists Qt6Widgets 2>/dev/null && echo Qt6Widgets || { pkg-config --exists Qt5Widgets 2>/dev/null && echo Qt5Widgets; })
+QT_MOC := $(shell if [ "$(QT_PKG)" = Qt6Widgets ]; then d=$$(pkg-config --variable=libexecdir Qt6Core 2>/dev/null); [ -x "$$d/moc" ] && echo "$$d/moc" || command -v moc-qt6 || command -v moc; \
+                  elif [ "$(QT_PKG)" = Qt5Widgets ]; then d=$$(pkg-config --variable=host_bins Qt5Core 2>/dev/null); [ -x "$$d/moc" ] && echo "$$d/moc" || command -v moc-qt5 || command -v moc; fi)
+CXX ?= c++
+CXXFLAGS ?= -O2
+QT_OBJ = src/cli/look.o src/cli/filmlib.o src/cli/recipe.o src/cli/heic.o
+
+qt: polajuice-qt
+
+polajuice-qt: src/qt/polajuice_qt.cpp $(QT_OBJ) libpolajuice.a
+	@[ -n "$(QT_PKG)" ] && [ -n "$(QT_MOC)" ] || { echo "make qt: Qt's development files were not found (pkg-config Qt6Widgets or Qt5Widgets, and moc)."; \
+	    echo "  Debian/Ubuntu: apt install qt6-base-dev    Fedora: dnf install qt6-qtbase-devel    macOS: brew install qt"; exit 1; }
+	$(QT_MOC) src/qt/polajuice_qt.cpp -o src/qt/polajuice_qt.moc
+	$(CXX) -std=c++17 -fPIC $(CXXFLAGS) $(CPPFLAGS) -Iinclude -Isrc/qt $$(pkg-config --cflags $(QT_PKG)) \
+	    -o $@ src/qt/polajuice_qt.cpp $(QT_OBJ) libpolajuice.a $$(pkg-config --libs $(QT_PKG)) $(LDLIBS)
+
+check-qt: polajuice-qt polajuice
+	sh scripts/test_qt.sh
+
+# 'make install-qt' after 'make install': the window, its man page and a
+# desktop entry, so it is in the applications menu
+install-qt: polajuice-qt
+	mkdir -p $(DESTDIR)$(bindir) $(DESTDIR)$(mandir) $(DESTDIR)$(PREFIX)/share/applications
+	install -m 755 polajuice-qt $(DESTDIR)$(bindir)/polajuice-qt
+	sed "s/@VERSION@/$$(cat VERSION)/" docs/man/polajuice-qt.1 > $(DESTDIR)$(mandir)/polajuice-qt.1 && chmod 644 $(DESTDIR)$(mandir)/polajuice-qt.1
+	install -m 644 scripts/polajuice-qt.desktop $(DESTDIR)$(PREFIX)/share/applications/polajuice-qt.desktop
+	@echo "installed $(bindir)/polajuice-qt"
 
 # The guide: docs/GUIDE.md is the text; every picture in it is rendered
 # here by the command printed above it, the diagrams are drawn, and a
@@ -146,10 +178,12 @@ uninstall:
 	$(RM) $(DESTDIR)$(mandir)/polajuice.1 $(DESTDIR)$(mandir)/superjuice.1 $(DESTDIR)$(mandir)/super8ify.1
 	$(RM) $(DESTDIR)$(bashcompdir)/polajuice $(DESTDIR)$(bashcompdir)/superjuice $(DESTDIR)$(zshcompdir)/_polajuice
 	$(RM) $(DESTDIR)$(includedir)/polajuice.h $(DESTDIR)$(libdir)/libpolajuice.a
+	$(RM) $(DESTDIR)$(bindir)/polajuice-qt $(DESTDIR)$(mandir)/polajuice-qt.1 $(DESTDIR)$(PREFIX)/share/applications/polajuice-qt.desktop
 	$(RM) -r $(DESTDIR)$(datadir)
 
 clean:
 	$(RM) $(ALL_OBJ) $(ALL_OBJ:.o=.d)
 	$(RM) polajuice superjuice libpolajuice.a tests/test_core
+	$(RM) polajuice-qt src/qt/polajuice_qt.moc
 
 -include $(ALL_OBJ:.o=.d)

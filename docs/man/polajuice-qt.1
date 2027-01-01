@@ -1,0 +1,118 @@
+.TH POLAJUICE-QT 1 "January 2027" "polajuice @VERSION@" "User Commands"
+.SH NAME
+polajuice\-qt \- the polajuice engine in a desktop window
+.SH SYNOPSIS
+.B polajuice\-qt
+.RI [ PHOTO | FOLDER ]
+.RB [ \-\-recipe
+.IR FILE ]
+.RB [ \-\-set
+.IR KEY=VALUE " ...]"
+.SH DESCRIPTION
+.B polajuice\-qt
+is a Qt front end on the engine of
+.BR polajuice (1):
+a photograph, the look's controls beside it, and a live preview. It is
+an optional program, built with
+.B make qt
+where Qt 6 or Qt 5.15 is installed.
+.PP
+A look here is the look everywhere else. The window holds it as the
+recipe's key=value pairs and renders it with the code the command line
+and
+.B polajuice serve
+use, so a picture exported from the window is, byte for byte, the one
+.B polajuice apply
+writes for the same recipe. Recipes go both ways: the window loads a
+recipe file or the recipe carried by any JPEG polajuice rendered, and
+saves the current look as one.
+.SH THE WINDOW
+.TP
+.B The picture
+fits the window; it is re-rendered, at the size shown, a moment after
+any control moves.
+.B Original
+(or holding the backslash key) shows the file as it came.
+.B Actual size
+renders at full size and shows one picture pixel to one screen pixel,
+dragged about with the mouse: the honest view of grain and sharpness.
+.TP
+.B The look
+is a panel of five tabs in the order the light meets them.
+.B Look:
+the camera, its film, a print stock, the frame; strength, exposure,
+development, halation, age, edge effects; the grain.
+.B Light:
+white balance as warm/cool and magenta/green, and as red, green and
+blue; a filter on the lens; black point, shadows, contrast, and for raw
+files the highlights; the graduated and radial filters.
+.B Tone:
+the look's tone curve drawn by the engine, with the tone equalizer's
+four bands as handles on it (drag: sideways moves a band, up and down
+lifts or cuts; scroll: width; double-click: flatten), and the same
+twelve numbers as sliders.
+.B Lens:
+a real lens and its aperture, with a line saying what that lens does at
+that stop; correction of the lens that took the picture; sharpening and
+color-noise reduction.
+.B Frame:
+straightening, keystone and trim.
+Every slider has a box for typing the value, and a double-click on its
+name puts it back to rest. Hovering over a control says what it does.
+.TP
+.B Histogram
+of the picture as shown, above the tabs, with the share of it clipped
+at white and at black.
+.TP
+.B Undo and redo
+(Ctrl+Z, Ctrl+Shift+Z): a step is a settled state of the controls, so
+a slider dragged across its range is one step.
+.TP
+.B Open folder
+shows a folder's photographs in a strip under the picture; a click
+opens one, the look staying as it is.
+.TP
+.B Export
+renders at full size and writes a JPEG (at the quality set under File,
+92 by default) or a PNG, the recipe embedded.
+.B Apply to folder
+renders every photograph of a folder with the current look, each written
+beside its source as
+.IR NAME_CAMERA.jpg ;
+files that are such exports already are left out.
+.TP
+.B Copy the command
+puts the
+.B polajuice apply
+line that makes the picture on the clipboard.
+.SH OPTIONS
+.TP
+.BI \-\-recipe " FILE"
+Start from a recipe file, or from a JPEG polajuice rendered.
+.TP
+.BI \-\-set " KEY=VALUE"
+Set one recipe key at start, as in
+.BR "\-\-set glass=helios\-44" .
+May be repeated.
+.TP
+.BR \-h ", " \-\-help ", " \-v ", " \-\-version
+The usual.
+.PP
+.BR \-\-selftest ,
+.BI \-\-render\-to " FILE"
+and
+.BI \-\-screenshot " FILE"
+exist for the test suite
+.RB ( "make check\-qt" ),
+which runs the program without a display on Qt's offscreen platform.
+.SH FILES
+Films, print stocks and the guide are found as
+.BR polajuice (1)
+finds them:
+.B polajuice paths
+shows where. The JPEG quality and the last folder are kept with Qt's
+settings for the application (on Linux,
+.IR ~/.config/polajuice/polajuice\-qt.conf ).
+.SH SEE ALSO
+.BR polajuice (1),
+.BR superjuice (1)

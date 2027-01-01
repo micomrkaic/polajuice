@@ -275,6 +275,51 @@ if (!/--grainamount 0 --grainsize 2/.test(await page.$eval("#cli", e => e.textCo
 await page.$eval("#grainamount", e => { e.value = "1"; e.dispatchEvent(new Event("input", { bubbles: true })); });
 await page.$eval("#grainsize", e => { e.value = "1"; e.dispatchEvent(new Event("input", { bubbles: true })); });
 await page.waitForFunction(() => /\ngrainamount=1\ngrainsize=1\n/.test(document.getElementById("recipe").value) && /rendered in/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+// 1.37: the real lens. The menu holds the engine's lenses in groups; a lens
+// re-renders and is in the recipe and the command; the aperture menu is that
+// lens's stops; undo takes the lens off again; the bracket can step the
+// aperture and lay out every lens
+{
+  await page.$eval("#glass", e => { e.closest("details").open = true; });
+  const lensCount = await page.$$eval("#glass option", os => os.length);
+  const groups = await page.$$eval("#glass optgroup", gs => gs.map(g => g.label));
+  if (lensCount < 21 || groups.length !== 5 || !groups.includes("Projection lenses")) fail("lens menu: " + lensCount + " options, groups " + groups.join(" | "));
+  if (!(await page.$eval("#aperture", e => e.disabled))) fail("the aperture is not disabled without a lens");
+  await page.selectOption("#glass", "helios-44");
+  await page.waitForFunction(() => /\nglass=helios-44\naperture=0\n/.test(document.getElementById("recipe").value) && /rendered in/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  const stops = await page.$$eval("#aperture option", os => os.map(o => o.value));
+  if (stops.join() !== "0,2.8,4,5.6,8,11,16") fail("aperture menu for the Helios: " + stops);
+  if (!/^Double Gauss after the Zeiss Biotar.*At f\/2: corners 1\.7 stops down, 38\/20 lines\/mm.*\(A: measured\)$/.test(await page.$eval("#glassinfo", e => e.textContent))) fail("lens note: " + await page.$eval("#glassinfo", e => e.textContent));
+  const open = await page.$eval("#after", e => e.src);
+  await page.selectOption("#aperture", "8");
+  await page.waitForFunction(was => /\naperture=8\n/.test(document.getElementById("recipe").value) && /rendered in/.test(document.getElementById("status").textContent) && document.getElementById("after").src !== was, open, { timeout: 60000 });
+  if (!/--glass helios-44 --aperture 8\b/.test(await page.$eval("#cli", e => e.textContent))) fail("CLI line lacks the lens: " + await page.$eval("#cli", e => e.textContent));
+  if (await page.$eval("#apertureval", e => e.textContent) !== "f/8") fail("aperture label: " + await page.$eval("#apertureval", e => e.textContent));
+  /* the bracket over the aperture: one cell a stop, the current one marked */
+  await page.selectOption("#bracketaxis", "aperture");
+  await page.click("#bracket");
+  await page.waitForFunction(() => /click a cell/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
+  const caps = await page.$$eval("#sheetgrid figcaption", cs => cs.map(c => c.textContent));
+  if (caps.join() !== "wide open,f/2.8,f/4,f/5.6,f/8,f/11,f/16") fail("aperture bracket: " + caps);
+  if (await page.$eval("#sheetgrid figure.cur figcaption", c => c.textContent) !== "f/8") fail("the aperture bracket does not mark the current stop");
+  await page.click("#sheetgrid figure:nth-child(2)");
+  await page.waitForFunction(() => /\naperture=2\.8\n/.test(document.getElementById("recipe").value), null, { timeout: 60000 });
+  /* undo: back to f/8, then wide open, then no lens; the aperture menu follows */
+  await page.waitForTimeout(600);
+  await page.click("#undo");
+  if (await page.$eval("#aperture", e => e.value) !== "8") fail("undo of the aperture: " + await page.$eval("#aperture", e => e.value));
+  await page.click("#undo");
+  await page.click("#undo");
+  if (await page.$eval("#glass", e => e.value) !== "none" || !(await page.$eval("#aperture", e => e.disabled))) fail("undo of the lens: " + await page.$eval("#glass", e => e.value));
+  await page.waitForFunction(() => /\nglass=none\naperture=0\n/.test(document.getElementById("recipe").value) && /rendered in/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  /* a projection lens: one aperture, and nothing to bracket but itself */
+  await page.selectOption("#glass", "kinon-50");
+  await page.waitForFunction(() => /\nglass=kinon-50\n/.test(document.getElementById("recipe").value) && /rendered in/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  if (!(await page.$eval("#aperture", e => e.disabled)) || (await page.$$eval("#aperture option", os => os.length)) !== 1) fail("a projection lens offers apertures");
+  await page.selectOption("#glass", "none");
+  await page.waitForFunction(() => /\nglass=none\n/.test(document.getElementById("recipe").value) && /rendered in/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  await page.selectOption("#bracketaxis", "ev");
+}
 // 1.25: a straightened, trimmed render wipes against the original with the
 // left image rotated back about the file's center and offset by the trim
 await page.$eval("#rotate", e => { e.value = "5"; e.dispatchEvent(new Event("input", { bubbles: true })); });
@@ -387,4 +432,4 @@ const real = errors.filter(e => !/404/.test(e));
 if (real.length) fail("page errors: " + real.join(" | "));
 await browser.close();
 server.close();
-console.log("workspace in Chromium ok: render, recipe from the JPEG, live re-render, A/B, histogram, clipping, wipe, bracket, loupe, undo, tone equalizer, kept looks");
+console.log("workspace in Chromium ok: render, recipe from the JPEG, live re-render, A/B, histogram, clipping, wipe, bracket, loupe, undo, tone equalizer, real lens, kept looks");
