@@ -64,9 +64,12 @@ w, h = struct.unpack(">II", data[16:24])
 assert w >= 900 and h >= 600, (w, h)
 assert len(data) > 20000, len(data)      # a blank window compresses to almost nothing
 PY
-# the paths behind the dialogs: actual size (a full render), the original,
-# and the folder through the look, each result beside its source and the
-# command line's to the byte; a second run leaves the exports out
+# the paths the mouse would take, walked without one: a look pinned as A
+# and compared; the wipe and where its divider is; the loupe's full-size
+# render; a bracket of nine and a cell taken from it; a look kept by name
+# and brought back; actual size; then the folder through the look, each
+# result beside its source and the command line's to the byte. A second
+# run leaves the exports out
 QT "$TMP/dir" --set camera=bw-35 --set film=none --set glass=kinon-50 --set seed=9 --exercise || { cat "$TMP/err.txt"; echo "test_qt: --exercise failed"; exit 1; }
 for f in in two; do
     [ -f "$TMP/dir/${f}_bw-35.jpg" ] || { echo "test_qt: apply to folder did not write ${f}_bw-35.jpg"; exit 1; }
@@ -75,7 +78,17 @@ for f in in two; do
 done
 QT "$TMP/dir" --set camera=bw-35 --set film=none --exercise || { cat "$TMP/err.txt"; echo "test_qt: the second --exercise failed"; exit 1; }
 [ ! -e "$TMP/dir/in_bw-35_bw-35.jpg" ] || { echo "test_qt: apply to folder rendered its own renders"; exit 1; }
+[ -f "$TMP/dir/looks/exercise look.recipe" ] || { echo "test_qt: the kept look is not a file in looks/ beside the pictures"; exit 1; }
+./polajuice apply "$IN" --recipe "$TMP/dir/looks/exercise look.recipe" -o "$TMP/kept.jpg" >/dev/null 2>&1 || { echo "test_qt: the command line cannot read a look the window kept"; exit 1; }
 rm -f "$TMP/dir"/*_bw-35.jpg
+
+# the wipe, the loupe and a contact sheet each draw (the walk above has
+# already checked what they hold)
+for show in wipe loupe bracket:glass bracket:develop; do
+    QT "$IN" --set camera=polaroid-600 --set film=none --set rotate=3 --show "$show" --screenshot "$TMP/show.png" || { cat "$TMP/err.txt"; echo "test_qt: --show $show failed"; exit 1; }
+    [ -s "$TMP/show.png" ] || { echo "test_qt: --show $show drew nothing"; exit 1; }
+    rm -f "$TMP/show.png"
+done
 
 # install-qt puts the program, its man page and a menu entry under a
 # prefix, and uninstall takes them away
@@ -87,4 +100,4 @@ grep -q "@VERSION@" "$TMP/prefix/share/man/man1/polajuice-qt.1" && { echo "test_
 "$TMP/prefix/bin/polajuice-qt" --version | grep -q "$(cat VERSION)" || { echo "test_qt: --version does not say $(cat VERSION)"; exit 1; }
 make -s uninstall PREFIX="$TMP/prefix" >/dev/null
 [ ! -e "$TMP/prefix/bin/polajuice-qt" ] && [ ! -e "$TMP/prefix/share/applications/polajuice-qt.desktop" ] || { echo "test_qt: uninstall left the Qt front end behind"; exit 1; }
-echo "qt ok: controls agree with the engine; exports byte-identical to the CLI (JPEG, PNG, from a recipe); refusals; a window drawn; actual size and apply-to-folder; installs and uninstalls"
+echo "qt ok: controls agree with the engine; exports byte-identical to the CLI (JPEG, PNG, from a recipe); refusals; a window drawn; A, wipe, loupe, bracket, kept looks, actual size and apply-to-folder; installs and uninstalls"

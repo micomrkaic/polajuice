@@ -1,0 +1,64 @@
+1.39.0: the Qt window gets the page's ways of comparing
+
+What 1.38.0 listed as "not in the window yet": the wipe, the loupe,
+pinning a look as A, brackets and contact sheets, looks kept by name.
+
+A. Original, A and Current choose what is on view. Pin as A (P) keeps
+the picture, its geometry and its look; the A key flips between the
+pinned look and the one being made; Take A's look puts the controls
+back. The backslash key still holds the original.
+
+Wipe (W). Two pictures under a divider: the current look against the
+original, or against A. They are placed from the engine's geometry
+(pj_render_geometry_opt: crop, print border, trim, straightening), by
+the page's rule - left pixel u is file pixel u - place + crop + trim,
+a difference in straightening is a turn about the file's center, the
+fit is on the photographs and not on a print's border - so a Polaroid
+with its border, a square crop, or a frame turned six degrees and
+trimmed lies exactly over the file it came from. A pinned preview and a
+full-size render are brought to one scale first.
+
+Loupe (L). A window under the pointer on the full-size render, one
+pixel to one, of whichever picture the pointer is over (either side of
+a wipe). The full-size render is made once per look, on the worker, and
+only while the pointer is on the picture: working the sliders with the
+loupe on does not queue full renders behind the preview.
+
+Bracket (B). A grid of small renders stepping the control chosen beside
+the button around its present value, held to the control's range; a
+click takes the value, Esc closes. The page's axes, its two contact
+sheets (every film the camera takes, every real lens) and the aperture
+of the chosen lens, stop by stop. Cells are rendered from a small copy
+of the source kept for the purpose, and a sheet closed early drops the
+cells still waiting.
+
+Looks. Keep this look (Ctrl+K) saves it under a name; the menu lists
+the kept looks to bring back or delete. A kept look is
+looks/NAME.recipe in the folder of the picture on view - where
+'polajuice serve' keeps and finds its looks - so the window and the
+page share them, and 'polajuice apply --recipe' reads them. Names
+follow the server's rule (one path component, nothing hidden).
+
+The worker now serves the look on view before anything queued, so a
+sheet of twenty cells or a full-size render cannot hold the preview up;
+stale full-size and cell jobs are dropped by token.
+
+Tests (make check-qt, no display). The geometry against the engine
+itself: a bright mark at a known point of a test card is found in the
+render where the window's geometry says it is, through an instant
+print's crop and border and through a six-degree turn with a trim, to
+1.5 pixels. The wipe's placement: for print against file, print against
+a turned half-size frame, and file against it, fitted and at actual
+size, the same point of the file falls under the same point of the
+screen. Which picture is left of the divider in every state. The
+brackets' cells. Kept looks: file, list, back, bad names refused, and
+the command line reading one. And the walk a mouse would take: pin,
+change, show A, wipe against A and against the original, the loupe's
+full render, a bracket of nine and a cell taken, a look kept and brought
+back, actual size, the folder.
+
+Not in the window: the page's clipping overlay, and a .cube that is not
+in the film library.
+
+Documentation: README (the Qt section, with a picture of the wipe), the
+guide (7.9), polajuice-qt.1.

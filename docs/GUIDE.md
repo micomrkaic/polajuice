@@ -1914,6 +1914,20 @@ A few things worth knowing on the first day:
 - **Actual size** shows the picture at full size, one pixel to one pixel.
   Use it before judging grain or sharpness; drag to move about.
 - **Ctrl+Z** undoes, **Ctrl+Shift+Z** redoes.
+- **Pin as A** (key `P`) keeps the picture as it is now. Change the look,
+  then press `A` to flip between the old and the new. That is the honest
+  way to decide whether a change was an improvement.
+- **Wipe** (key `W`) puts two pictures side by side under a line you drag
+  across: the look against the original, or against A. They stay lined
+  up on the photograph even when the look has cropped or straightened it.
+- **Loupe** (key `L`) is a magnifying glass: it shows the full-size
+  picture under the pointer while the rest stays fitted to the window.
+- **Bracket** (key `B`) shows a grid of small pictures with one control
+  stepped across them (choose which beside the button): nine exposures,
+  nine amounts of grain. Click the one you like. Two of the choices show
+  every film, or every real lens, at once.
+- **Looks > Keep this look** (Ctrl+K) saves the look under a name you
+  choose, and the same menu brings it back another day.
 - **Open folder** puts all of a folder's pictures in a strip at the
   bottom. Click through them: the look stays, the picture changes.
 - **Export** writes the finished picture at full size. **Apply to
@@ -1927,8 +1941,8 @@ A few things worth knowing on the first day:
 
 The window and the command line are the same program underneath. A
 picture exported from the window is identical, to the last byte, to the
-one the copied command writes. The window does not yet have the page's
-wipe, loupe, brackets and contact sheets; for those, use the page.
+one the copied command writes. Looks you keep in the window are the ones
+the page lists for the same folder, and the other way about.
 
 # 8. Style
 

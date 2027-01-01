@@ -904,13 +904,40 @@ its aperture, and the corrections) and *Frame* (straighten, keystone,
 trim). Every slider has a box to type in, says what it does when the
 pointer rests on it, and goes back to rest on a double-click of its name.
 Above the tabs, the histogram and the share of the picture clipped. The
-preview follows the controls at the size the window shows; *Actual size*
-renders in full for judging grain; *Original*, or the backslash key held,
-shows the file as it came. Undo and redo are steps of settled states, as
-on the page. *Open folder* puts a folder's photographs in a strip;
-*Export* writes the full-size JPEG or PNG; *Apply to folder* renders a
-whole folder with the look, each result beside its source as
-`NAME_CAMERA.jpg`.
+preview follows the controls at the size the window shows. Undo and redo
+are steps of settled states, as on the page. *Open folder* puts a
+folder's photographs in a strip; *Export* writes the full-size JPEG or
+PNG; *Apply to folder* renders a whole folder with the look, each result
+beside its source as `NAME_CAMERA.jpg`.
+
+Comparing, as on the page (and with its keys):
+
+![The wipe: a straightened Polaroid, border and all, against the file it came from](docs/qt-wipe.jpg)
+
+- **Original / A / Current** choose what is on view. *Pin as A* (`P`)
+  keeps the picture and its look; change things, and `A` flips between
+  the pinned look and the new one. *Take A's look* puts the controls
+  back. Holding `\` shows the file as it came.
+- **Wipe** (`W`): two pictures under a divider you drag - the current
+  look against the original, or against A - laid over each other from the
+  engine's own geometry, so the photographs coincide even when one is an
+  instant print with its border, a square crop, or a straightened and
+  trimmed frame (the other is turned and offset to match).
+- **Loupe** (`L`): a 300-pixel window under the pointer on the full-size
+  render, one pixel to one, of whichever picture it is over. The full
+  render is made once per look, and only while the pointer is on the
+  picture, so it does not hold the preview up while you work the sliders.
+  *Actual size* is the whole view at full size instead.
+- **Bracket** (`B`): a grid of small renders stepping the control chosen
+  beside the button - exposure, development, strength, age, halation,
+  warm/cool, shadows, contrast, grain, the aperture of the real lens, and
+  the rest - around its present value; click a picture to take that value.
+  Two of the choices are **contact sheets**: every film the camera takes,
+  and every real lens.
+- **Looks** keeps the look under a name (`Ctrl+K`) and brings it back.
+  A kept look is the file `looks/NAME.recipe` beside the pictures, which
+  is where `polajuice serve` keeps and finds them too: a look kept in the
+  window is in the page's list, and the other way about.
 
 What it is not: a second implementation. The window holds a look as the
 recipe's key=value pairs and hands them to the code the command line and
@@ -924,8 +951,8 @@ picture on view. A control the engine gains later appears in the window
 without being asked for, under its key's name, because the sliders are
 checked against the engine's own table of keys.
 
-Not in it yet, and on the page: the wipe, the loupe, pinning a look as A,
-brackets and contact sheets, kept looks by name.
+Not in it: the page's clipping overlay, and a loaded `.cube` that is not
+in the film library (name it with `polajuice apply -f FILE.cube`).
 
 ## Speed
 

@@ -47,4 +47,5 @@ __pycache__/
 /polajuice-qt
 src/qt/*.moc
 !docs/qt-window.jpg
+!docs/qt-*.jpg
 !tests/raw/*

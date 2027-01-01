@@ -172,7 +172,7 @@ for pattern in '*.jpg' '*.JPG' '*.jpeg' '*.png' '*.ppm' 'data/luts/' \
                'node_modules' 'scripts/package.json' 'scripts/package-lock.json' \
                '__pycache__/' \
                '!docs/guide/photos/*.jpg' '!docs/guide/img/*.jpg' '!docs/guide/img/*.png' \
-               '!tests/ref/*.png' '!docs/qt-window.jpg' \
+               '!tests/ref/*.png' '!docs/qt-window.jpg' '!docs/qt-*.jpg' \
                '!tests/raw/*'; do
     grep -qxF "$pattern" .gitignore || echo "$pattern" >> .gitignore
 done

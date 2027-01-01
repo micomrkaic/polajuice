@@ -64,6 +64,47 @@ name puts it back to rest. Hovering over a control says what it does.
 of the picture as shown, above the tabs, with the share of it clipped
 at white and at black.
 .TP
+.B Original, A, Current
+choose what is on view.
+.B Pin as A
+(P) keeps the picture and its look as A; after a change,
+.B A
+(the A key) flips between the pinned look and the current one, and
+.B Take A's look
+puts the controls back to it.
+.TP
+.B Wipe
+(W): two pictures under a divider dragged across the view, the current
+look against the original or against A (View, Wipe against). They are
+laid over each other from the engine's geometry, so the photographs
+coincide when one is cropped to a camera's format, carries an instant
+print's border, or was straightened and trimmed.
+.TP
+.B Loupe
+(L): a window under the pointer on the full-size render, one pixel to
+one, of whichever picture the pointer is over. The full-size render is
+made once per look, while the pointer is on the picture.
+.TP
+.B Bracket
+(B): a grid of small renders stepping the control chosen beside the
+button around its present value; a click takes that value, Esc closes.
+The choices
+.I film stocks
+and
+.I real lenses
+are contact sheets: one picture per stock the camera takes, or per lens.
+.TP
+.B Looks
+.B Keep this look
+(Ctrl+K) saves the look under a name and the menu lists the kept looks
+to bring back or delete. A kept look is the file
+.IR looks/NAME.recipe
+in the folder of the picture on view: the folder
+.B polajuice serve
+keeps its looks in, so the two share them, and
+.B polajuice apply \-\-recipe
+reads them.
+.TP
 .B Undo and redo
 (Ctrl+Z, Ctrl+Shift+Z): a step is a settled state of the controls, so
 a slider dragged across its range is one step.

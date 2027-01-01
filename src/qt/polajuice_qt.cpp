@@ -118,19 +118,112 @@ static bool isExportName(const QString &name)
 
 struct Source {
     PjImage *full = nullptr;
-    PjImage *preview = nullptr;      /* made and used by the worker only */
-    size_t previewDim = 0;
+    PjImage *preview = nullptr, *small = nullptr;   /* made and used by the worker only */
+    size_t previewDim = 0, smallDim = 0;
     QString path;
     bool raw = false;
     size_t width = 0, height = 0;
-    ~Source() { pj_image_free(full); pj_image_free(preview); }
+    ~Source() { pj_image_free(full); pj_image_free(preview); pj_image_free(small); }
 };
 typedef std::shared_ptr<Source> SourcePtr;
 Q_DECLARE_METATYPE(SourcePtr)
 
+/* The three pictures the window can hold, and where each one's pixels sit
+ * in the file's own frame: the engine's geometry (crop, print border,
+ * trim, straightening), which is what lets two of them be laid over each
+ * other so that the photographs coincide. */
+enum Kind { Original = 0, Pinned = 1, Current = 2 };
+
+struct Geo {
+    double origW = 0, origH = 0, trimX = 0, trimY = 0, cropX = 0, cropY = 0, cropW = 0, cropH = 0,
+           placeX = 0, placeY = 0, outW = 0, outH = 0, rot = 0;
+    static Geo identity(double w, double h)
+    {
+        Geo g;
+        g.origW = g.cropW = g.outW = w;
+        g.origH = g.cropH = g.outH = h;
+        return g;
+    }
+    static Geo of(const PjGeometry &e)
+    {
+        Geo g;
+        g.origW = (double)(e.orig_w ? e.orig_w : e.in_w); g.origH = (double)(e.orig_h ? e.orig_h : e.in_h);
+        g.trimX = (double)e.trim_x; g.trimY = (double)e.trim_y;
+        g.cropX = (double)e.crop_x; g.cropY = (double)e.crop_y; g.cropW = (double)e.crop_w; g.cropH = (double)e.crop_h;
+        g.placeX = (double)e.place_x; g.placeY = (double)e.place_y; g.outW = (double)e.out_w; g.outH = (double)e.out_h;
+        g.rot = (double)e.rotate;
+        return g;
+    }
+    /* the same picture at another size: a pinned preview against a full render */
+    Geo scaled(double k) const
+    {
+        Geo g = *this;
+        g.origW *= k; g.origH *= k; g.trimX *= k; g.trimY *= k; g.cropX *= k; g.cropY *= k; g.cropW *= k; g.cropH *= k;
+        g.placeX *= k; g.placeY *= k; g.outW *= k; g.outH *= k;
+        return g;
+    }
+    /* a point of the file's frame, in this picture's own pixels */
+    QPointF fromFile(const QPointF &f) const
+    {
+        QPointF c(origW / 2.0, origH / 2.0), d = f - c;
+        const double a = rot * 3.14159265358979323846 / 180.0;
+        QPointF turned(c.x() + d.x() * std::cos(a) - d.y() * std::sin(a), c.y() + d.x() * std::sin(a) + d.y() * std::cos(a));
+        return turned - QPointF(trimX + cropX - placeX, trimY + cropY - placeY);
+    }
+};
+
+/* Where two pictures go in a view so that their photographs coincide:
+ * the shown one and, left of a divider, the other. As on the page:
+ * left pixel u is file pixel u - placeL + cropL + trimL, which is shown
+ * pixel that - trimS - cropS + placeS; a difference in straightening is
+ * a turn of the left picture about the file's center; and the fit is on
+ * the photographs, not on a print's border. */
+struct Placement {
+    bool valid = false, wiping = false;
+    double sc = 1.0, rot = 0.0;
+    QRectF shown, left;
+    QPointF pivot;               /* the file's center, on screen */
+    double frameLeft = 0, frameRight = 0;
+};
+
+static Placement placeWipe(const Geo &gS, const Geo &leftGeo, double vw, double vh, bool actual, const QPointF &pan)
+{
+    Placement out;
+    if (gS.origW <= 0 || leftGeo.origW <= 0 || gS.outW <= 0) return out;
+    const Geo gL = leftGeo.scaled(gS.origW / leftGeo.origW);
+    const double dx = gS.placeX - gS.cropX - gS.trimX + gL.trimX + gL.cropX - gL.placeX;
+    const double dy = gS.placeY - gS.cropY - gS.trimY + gL.trimY + gL.cropY - gL.placeY;
+    const double minX = qMin(0.0, dx), minY = qMin(0.0, dy);
+    const double maxX = qMax(gS.outW, dx + gL.outW), maxY = qMax(gS.outH, dy + gL.outH);
+    const double pMinX = qMin(gS.placeX, dx + gL.placeX), pMinY = qMin(gS.placeY, dy + gL.placeY);
+    const double pMaxX = qMax(gS.placeX + gS.cropW, dx + gL.placeX + gL.cropW);
+    const double pMaxY = qMax(gS.placeY + gS.cropH, dy + gL.placeY + gL.cropH);
+    const double pw = qMax(1.0, pMaxX - pMinX), ph = qMax(1.0, pMaxY - pMinY);
+    const double sc = actual ? 1.0 : qMin(vw / pw, vh / ph);
+    double ox, oy;
+    if (actual) {
+        ox = qMax(0.0, (vw - (maxX - minX) * sc) / 2.0) - minX * sc + pan.x();
+        oy = qMax(0.0, (vh - (maxY - minY) * sc) / 2.0) - minY * sc + pan.y();
+    } else {
+        ox = (vw - pw * sc) / 2.0 - pMinX * sc;
+        oy = (vh - ph * sc) / 2.0 - pMinY * sc;
+    }
+    out.valid = out.wiping = true;
+    out.sc = sc;
+    out.shown = QRectF(ox, oy, gS.outW * sc, gS.outH * sc);
+    out.left = QRectF(ox + dx * sc, oy + dy * sc, gL.outW * sc, gL.outH * sc);
+    out.rot = gS.rot - gL.rot;
+    out.pivot = out.left.topLeft() + QPointF(gL.origW / 2.0 - gL.trimX - gL.cropX + gL.placeX, gL.origH / 2.0 - gL.trimY - gL.cropY + gL.placeY) * sc;
+    out.frameLeft = qMax(0.0, qMin(out.shown.left(), out.left.left()));
+    out.frameRight = qMin(vw, qMax(out.shown.right(), out.left.right()));
+    return out;
+}
+
 struct Rendered {
     quint64 generation = 0;
     QImage image, original;          /* original only when the preview was rebuilt */
+    Geo geo, originalGeo;
+    Params params;
     QString recipe, error;
     double ms = 0.0;
     QVector<float> ref, live;        /* the tone curve, 97 points from -9 to +2.5 stops */
@@ -143,7 +236,9 @@ Q_DECLARE_METATYPE(Rendered)
 /* ---- the worker: everything that touches the engine ------------------- */
 
 struct Job {
-    enum Kind { Load, Render, Export, Batch } kind = Render;
+    enum Kind { Load, Render, Export, Batch, Full, Cell } kind = Render;
+    int tag = 0, index = 0;          /* Full: which picture; Cell: which cell */
+    quint64 token = 0;               /* stale Full and Cell jobs are dropped */
     SourcePtr source;
     Params params;
     size_t maxDim = 0;
@@ -171,6 +266,7 @@ public:
         wait();
     }
     std::atomic<bool> cancel{false};
+    std::atomic<quint64> fullToken[3] = {{0}, {0}, {0}}, sheetToken{0};
 
     static bool build(Look *look, const Params &params, QString *error)
     {
@@ -222,6 +318,8 @@ signals:
     void exported(QString path, QString error);
     void batchProgress(int done, int total, QString name);
     void batchDone(int written, int failed, QString errors);
+    void fullReady(int tag, quint64 token, QImage image, QString error);
+    void cellReady(quint64 sheet, int index, QImage image, QString error);
 
 protected:
     void run() override
@@ -232,8 +330,10 @@ protected:
                 QMutexLocker lock(&mutex);
                 while (!quit && queue.empty() && !haveLatest) wake.wait(&mutex);
                 if (quit) return;
-                if (!queue.empty()) { job = queue.front(); queue.pop_front(); }
-                else { job = latest; haveLatest = false; latest = Job(); }
+                /* the look on view first: a sheet of cells or a full-size
+                 * render for the loupe must not hold the preview up */
+                if (haveLatest) { job = latest; haveLatest = false; latest = Job(); }
+                else { job = queue.front(); queue.pop_front(); }
             }
             switch (job.kind) {
             case Job::Load: doLoad(job); break;
@@ -245,6 +345,8 @@ protected:
                 break;
             }
             case Job::Batch: doBatch(job); break;
+            case Job::Full: doFull(job); break;
+            case Job::Cell: doCell(job); break;
             }
         }
     }
@@ -272,35 +374,23 @@ private:
         timer.start();
         Source *s = job.source.get();
         PjError e = {{0}};
-        const PjImage *in = s->full;
-        if (job.maxDim && (s->width > job.maxDim || s->height > job.maxDim)) {
-            if (!s->preview || s->previewDim != job.maxDim) {
-                /* a small copy of the source, kept: the look changes far
-                 * more often than the size of the window */
-                pj_image_free(s->preview);
-                s->preview = pj_image_new(s->width, s->height, &e);
-                if (s->preview) {
-                    memcpy(pj_image_pixels(s->preview), pj_image_pixels_const(s->full), s->width * s->height * 3 * sizeof(float));
-                    pj_image_copy_flags(s->preview, s->full);
-                    s->preview = pj_image_downscale(s->preview, job.maxDim, &e);
-                }
-                s->previewDim = job.maxDim;
-                if (s->preview) r.original = original(s->preview);
-            }
-            in = s->preview;
-        } else if (s->previewDim != (size_t)-1) {
-            s->previewDim = (size_t)-1;      /* the full frame is the preview */
-            pj_image_free(s->preview);
-            s->preview = nullptr;
-            r.original = original(s->full);
+        bool rebuilt = false;
+        const PjImage *in = sized(s, job.maxDim, &s->preview, &s->previewDim, &rebuilt, &e);
+        if (rebuilt && in) {
+            r.original = original(in);
+            r.originalGeo = Geo::identity((double)pj_image_width(in), (double)pj_image_height(in));
         }
         Look look;
         if (!in) r.error = QString::fromUtf8(e.message);
         else if (build(&look, job.params, &r.error)) {
+            PjGeometry geom;
+            pj_render_geometry_opt(look.camera, pj_image_width(in), pj_image_height(in), &look.options, &geom);
             PjImage *out = look_render(&look, in, 0, &e);
             if (!out) r.error = QString::fromUtf8(e.message);
             else {
                 r.image = toQImage(out);
+                r.geo = Geo::of(geom);
+                r.params = job.params;
                 r.recipe = QString::fromUtf8(look.recipe);
                 pj_image_free(out);
                 r.ref.resize(97);
@@ -312,6 +402,71 @@ private:
         }
         r.ms = (double)timer.nsecsElapsed() / 1e6;
         emit rendered(r);
+    }
+
+    /* the source at a long edge of at most 'dim' (0: as it is), kept in a
+     * slot: the look changes far more often than the size it is shown at.
+     * 'rebuilt' says the slot was made anew. */
+    static const PjImage *sized(Source *s, size_t dim, PjImage **slot, size_t *slotDim, bool *rebuilt, PjError *e)
+    {
+        const size_t none = (size_t)-1;
+        if (!dim || (s->width <= dim && s->height <= dim)) {
+            if (*slotDim != none) { pj_image_free(*slot); *slot = nullptr; *slotDim = none; *rebuilt = true; }
+            return s->full;
+        }
+        if (!*slot || *slotDim != dim) {
+            pj_image_free(*slot);
+            *slot = pj_image_new(s->width, s->height, e);
+            if (*slot) {
+                memcpy(pj_image_pixels(*slot), pj_image_pixels_const(s->full), s->width * s->height * 3 * sizeof(float));
+                pj_image_copy_flags(*slot, s->full);
+                *slot = pj_image_downscale(*slot, dim, e);
+            }
+            *slotDim = dim;
+            *rebuilt = true;
+        }
+        return *slot;
+    }
+
+    /* a picture at full size, for the loupe */
+    void doFull(const Job &job)
+    {
+        if (job.token != fullToken[job.tag]) return;
+        QImage image;
+        QString error;
+        if (job.tag == Original) image = original(job.source->full);
+        else {
+            Look look;
+            if (build(&look, job.params, &error)) {
+                PjError e = {{0}};
+                PjImage *out = look_render(&look, job.source->full, 0, &e);
+                look_release(&look);
+                if (out) { image = toQImage(out); pj_image_free(out); }
+                else error = QString::fromUtf8(e.message);
+            }
+        }
+        emit fullReady(job.tag, job.token, image, error);
+    }
+
+    /* one cell of a bracket or a contact sheet */
+    void doCell(const Job &job)
+    {
+        if (job.token != sheetToken) return;
+        QImage image;
+        QString error;
+        PjError e = {{0}};
+        bool rebuilt = false;
+        Source *s = job.source.get();
+        const PjImage *in = sized(s, job.maxDim, &s->small, &s->smallDim, &rebuilt, &e);
+        Look look;
+        if (!in) error = QString::fromUtf8(e.message);
+        else if (build(&look, job.params, &error)) {
+            PjImage *out = look_render(&look, in, 0, &e);
+            look_release(&look);
+            if (out) { image = toQImage(out); pj_image_free(out); }
+            else error = QString::fromUtf8(e.message);
+        }
+        emit cellReady(job.token, job.index, image, error);
     }
 
     /* the file as a straight print: what "original" shows */
@@ -366,61 +521,210 @@ public:
         setMinimumSize(320, 240);
         setAcceptDrops(true);
         setFocusPolicy(Qt::StrongFocus);
+        setMouseTracking(true);
     }
-    void setImages(const QImage &after, const QImage &before)
+    static QString kindName(Kind k) { return k == Original ? tr("original") : k == Pinned ? tr("A") : tr("current"); }
+
+    void setLayer(Kind k, const QImage &image, const Geo &geo)
     {
-        if (!after.isNull()) shown = QPixmap::fromImage(after);
-        if (!before.isNull()) source = QPixmap::fromImage(before);
+        pm[k] = image.isNull() ? QPixmap() : QPixmap::fromImage(image);
+        geo_[k] = geo.outW > 0 ? geo : Geo::identity(image.width(), image.height());
         update();
     }
-    void clear() { shown = source = QPixmap(); hint.clear(); update(); }
+    /* the current picture becomes A, as it stands */
+    void pin() { pm[Pinned] = pm[Current]; geo_[Pinned] = geo_[Current]; full[Pinned] = full[Current]; update(); }
+    bool has(Kind k) const { return !pm[k].isNull(); }
+    void clear()
+    {
+        for (int k = 0; k < 3; ++k) { pm[k] = QPixmap(); full[k] = QImage(); }
+        hint.clear();
+        update();
+    }
     void setHint(const QString &text) { hint = text; update(); }
-    void showOriginal(bool on) { original = on; update(); }
+
+    void setShown(Kind k) { shown = k; update(); }
+    void holdOriginal(bool on) { held = on; update(); }
+    /* what is on view: the choice, if there is such a picture */
+    Kind shownKind() const
+    {
+        if (held && has(Original)) return Original;
+        if (shown == Pinned && has(Pinned)) return Pinned;
+        if (shown == Original && has(Original)) return Original;
+        return Current;
+    }
+    void setWipe(bool on) { wiping = on; update(); }
+    bool wipe() const { return wiping; }
+    void setWipeAgainst(Kind k) { against = k; update(); }
+    void setWipeAt(double x) { wipeX = qBound(0.0, x, 1.0); update(); }
+    /* what lies left of the divider: the choice, unless it is the picture
+     * on view or does not exist, when it is that picture's counterpart */
+    Kind leftKind() const
+    {
+        const Kind s = shownKind();
+        Kind k = against;
+        if (k == Pinned && !has(Pinned)) k = Original;
+        if (k == s) k = s == Current ? Original : Current;
+        return k;
+    }
     void setActualSize(bool on) { actual = on; pan = QPointF(0, 0); update(); }
     bool actualSize() const { return actual; }
-    QSize imageSize() const { return shown.size(); }
+    QSize imageSize() const { return pm[Current].size(); }
+
+    /* the loupe: the full-size picture under the pointer, one to one */
+    void setLoupe(bool on) { loupe = on; update(); }
+    bool loupeOn() const { return loupe; }
+    void setFull(Kind k, const QImage &image) { full[k] = image; update(); }
+    bool hasFull(Kind k) const { return !full[k].isNull(); }
+    QSize fullSize(Kind k) const { return full[k].size(); }
+    void setPointer(const QPointF &p) { pointer = p; inside = true; update(); }
+    bool pointerInside() const { return inside; }
+
+    /* where everything is, for painting and for the pointer */
+    Placement placement() const
+    {
+        const Kind s = shownKind();
+        Placement out;
+        if (pm[s].isNull()) return out;
+        const Kind l = leftKind();
+        if (wiping && l != s && !pm[l].isNull()) {
+            out = placeWipe(geo_[s], geo_[l], width(), height(), actual, pan);
+            if (out.valid) return out;
+        }
+        out.valid = true;
+        if (actual) {
+            QSizeF size = pm[s].size();
+            QPointF origin((width() - size.width()) / 2.0, (height() - size.height()) / 2.0);
+            if (size.width() > width()) origin.setX(qBound(width() - size.width(), pan.x() + origin.x(), 0.0));
+            if (size.height() > height()) origin.setY(qBound(height() - size.height(), pan.y() + origin.y(), 0.0));
+            out.shown = QRectF(origin, size);
+        } else {
+            QSizeF size = QSizeF(pm[s].size()).scaled(size_(), Qt::KeepAspectRatio);
+            out.shown = QRectF(QPointF((width() - size.width()) / 2.0, (height() - size.height()) / 2.0), size);
+            out.sc = size.width() / qMax(1, pm[s].width());
+        }
+        return out;
+    }
+    double dividerAt(const Placement &pl) const { return pl.frameLeft + wipeX * (pl.frameRight - pl.frameLeft); }
 
 signals:
     void dropped(QString path);
     void resized();
+    void loupeWants(int kind);
 
 protected:
+    QSizeF size_() const { return QSizeF(width(), height()); }
+
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
         p.fillRect(rect(), QColor(38, 36, 33));
-        const QPixmap &pm = original && !source.isNull() ? source : shown;
-        if (pm.isNull()) {
+        const Placement pl = placement();
+        if (!pl.valid) {
             p.setPen(QColor(170, 166, 158));
             p.drawText(rect(), Qt::AlignCenter, hint.isEmpty() ? tr("Open a photograph (Ctrl+O), or drop one here") : hint);
             return;
         }
-        QRectF target;
-        if (actual) {
-            /* one picture pixel to one screen pixel, dragged about */
-            QSizeF s = shown.size();
-            QPointF origin((width() - s.width()) / 2.0, (height() - s.height()) / 2.0);
-            if (s.width() > width()) origin.setX(qBound(width() - s.width(), pan.x() + origin.x(), 0.0));
-            if (s.height() > height()) origin.setY(qBound(height() - s.height(), pan.y() + origin.y(), 0.0));
-            target = QRectF(origin, s);
-        } else {
-            QSizeF s = QSizeF(shown.isNull() ? pm.size() : shown.size()).scaled(size(), Qt::KeepAspectRatio);
-            target = QRectF(QPointF((width() - s.width()) / 2.0, (height() - s.height()) / 2.0), s);
-        }
+        const Kind s = shownKind(), l = leftKind();
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        p.drawPixmap(target, pm, QRectF(pm.rect()));
-        if (original && !source.isNull()) {
-            p.setPen(Qt::white);
-            p.drawText(target.adjusted(8, 6, 0, 0).toRect(), Qt::AlignLeft | Qt::AlignTop, tr("original"));
+        if (!pl.wiping) {
+            p.drawPixmap(pl.shown, pm[s], QRectF(pm[s].rect()));
+            if (s != Current) label(p, pl.shown.adjusted(8, 6, -8, -6), kindName(s), Qt::AlignLeft | Qt::AlignTop);
+        } else {
+            const double x = dividerAt(pl);
+            p.save();
+            p.setClipRect(QRectF(x, 0, width() - x, height()));
+            p.drawPixmap(pl.shown, pm[s], QRectF(pm[s].rect()));
+            p.restore();
+            p.save();
+            p.setClipRect(QRectF(0, 0, x, height()));
+            if (pl.rot != 0.0) { p.translate(pl.pivot); p.rotate(pl.rot); p.translate(-pl.pivot); }
+            p.drawPixmap(pl.left, pm[l], QRectF(pm[l].rect()));
+            p.restore();
+            p.setPen(QPen(QColor(255, 255, 255, 230), 2));
+            p.drawLine(QPointF(x, 0), QPointF(x, height()));
+            p.setPen(QPen(QColor(0, 0, 0, 160), 1));
+            p.drawLine(QPointF(x + 1.5, 0), QPointF(x + 1.5, height()));
+            label(p, QRectF(0, 6, x - 8, 20), kindName(l), Qt::AlignRight | Qt::AlignTop);
+            label(p, QRectF(x + 8, 6, width() - x - 8, 20), kindName(s), Qt::AlignLeft | Qt::AlignTop);
         }
+        if (loupe && inside) paintLoupe(p, pl);
     }
+
+    static void label(QPainter &p, const QRectF &box, const QString &text, int align)
+    {
+        QRectF r = p.boundingRect(box, align, text).adjusted(-4, -1, 4, 1);
+        p.fillRect(r, QColor(0, 0, 0, 150));
+        p.setPen(Qt::white);
+        p.drawText(box, align, text);
+    }
+
+    /* the picture under the pointer and where in it, 0..1 each way */
+    bool under(const Placement &pl, Kind *kind, QPointF *at) const
+    {
+        QRectF box = pl.shown;
+        *kind = shownKind();
+        if (pl.wiping && pointer.x() < dividerAt(pl)) {
+            if (pl.rot != 0.0) return false;          /* a turned picture: the other side only */
+            box = pl.left;
+            *kind = leftKind();
+        }
+        if (!box.contains(pointer) || box.width() <= 0) return false;
+        *at = QPointF((pointer.x() - box.left()) / box.width(), (pointer.y() - box.top()) / box.height());
+        return true;
+    }
+
+    void paintLoupe(QPainter &p, const Placement &pl)
+    {
+        Kind kind;
+        QPointF at;
+        if (!under(pl, &kind, &at)) return;
+        const int side = qMin(300, qMin(width(), height()) / 2);
+        QRectF box(pointer.x() + 24, pointer.y() + 24, side, side);
+        if (box.right() > width() - 4) box.moveRight(pointer.x() - 24);
+        if (box.bottom() > height() - 4) box.moveBottom(pointer.y() - 24);
+        p.fillRect(box, QColor(20, 19, 17));
+        QString caption;
+        if (full[kind].isNull()) caption = tr("%1: rendering at full size ...").arg(kindName(kind));
+        else {
+            const QImage &f = full[kind];
+            QRectF src(at.x() * f.width() - side / 2.0, at.y() * f.height() - side / 2.0, side, side);
+            p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+            p.drawImage(box, f, src);
+            caption = tr("%1 1:1 of %2 × %3").arg(kindName(kind)).arg(f.width()).arg(f.height());
+        }
+        p.setPen(QPen(QColor(255, 255, 255, 220), 1.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(box);
+        label(p, box.adjusted(6, 4, -6, -4), caption, Qt::AlignLeft | Qt::AlignBottom);
+    }
+
     void resizeEvent(QResizeEvent *) override { emit resized(); }
-    void mousePressEvent(QMouseEvent *e) override { last = eventPos(e); }
+    void leaveEvent(QEvent *) override { inside = false; update(); }
+    void wipeTo(const QPointF &pos)
+    {
+        const Placement pl = placement();
+        if (pl.wiping && pl.frameRight > pl.frameLeft) setWipeAt((pos.x() - pl.frameLeft) / (pl.frameRight - pl.frameLeft));
+    }
+    void mousePressEvent(QMouseEvent *e) override
+    {
+        last = eventPos(e);
+        dragging = e->button() == Qt::LeftButton;
+        if (dragging && wiping) wipeTo(last);
+    }
+    void mouseReleaseEvent(QMouseEvent *) override { dragging = false; }
     void mouseMoveEvent(QMouseEvent *e) override
     {
-        if (!actual || !(e->buttons() & Qt::LeftButton)) return;
-        pan += eventPos(e) - last;
-        last = eventPos(e);
+        const QPointF pos = eventPos(e);
+        if (dragging && wiping) wipeTo(pos);
+        else if (dragging && actual) pan += pos - last;
+        last = pos;
+        pointer = pos;
+        inside = true;
+        if (loupe) {
+            Kind kind;
+            QPointF at;
+            if (under(placement(), &kind, &at) && full[kind].isNull()) emit loupeWants(kind);
+        }
         update();
     }
     void dragEnterEvent(QDragEnterEvent *e) override { if (e->mimeData()->hasUrls()) e->acceptProposedAction(); }
@@ -431,10 +735,108 @@ protected:
     }
 
 private:
-    QPixmap shown, source;
+    QPixmap pm[3];
+    Geo geo_[3];
+    QImage full[3];
     QString hint;
-    bool original = false, actual = false;
-    QPointF pan, last;
+    Kind shown = Current, against = Original;
+    bool held = false, wiping = false, actual = false, loupe = false, inside = false, dragging = false;
+    double wipeX = 0.5;
+    QPointF pan, last, pointer;
+};
+
+/* ---- a sheet of small renders: a bracket, or a contact sheet ----------- */
+
+class SheetView : public QWidget {
+    Q_OBJECT
+public:
+    struct Cell { QByteArray value; QString caption; QPixmap pm; bool current = false, failed = false, done = false; };
+    explicit SheetView(QWidget *parent = nullptr) : QWidget(parent) { setMouseTracking(true); setFocusPolicy(Qt::StrongFocus); }
+    void begin(const QString &head, const QVector<Cell> &list)
+    {
+        title = head;
+        cells = list;
+        hover = -1;
+        cols = qMax(3, (int)std::ceil(std::sqrt((double)cells.size())));
+        rows = qMax(3, (int)std::ceil(cells.size() / (double)cols));
+        update();
+    }
+    void setCell(int i, const QImage &image, bool failed)
+    {
+        if (i < 0 || i >= cells.size()) return;
+        cells[i].pm = QPixmap::fromImage(image);
+        cells[i].failed = failed;
+        cells[i].done = true;
+        update();
+    }
+    int columns() const { return cols; }
+    int count() const { return (int)cells.size(); }
+    int finished() const { int n = 0; for (const Cell &c : cells) n += c.done; return n; }
+    const Cell &cell(int i) const { return cells[i]; }
+
+signals:
+    void taken(int index);
+    void closed();
+
+protected:
+    QRectF box(int i) const
+    {
+        const double top = 30, w = width() / (double)cols, h = (height() - top) / (double)rows;
+        return QRectF((i % cols) * w, top + (i / cols) * h, w, h).adjusted(4, 4, -4, -4);
+    }
+    int at(const QPointF &pos) const
+    {
+        for (int i = 0; i < cells.size(); ++i) if (box(i).contains(pos)) return i;
+        return -1;
+    }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(), QColor(38, 36, 33));
+        p.setPen(QColor(230, 226, 218));
+        p.drawText(QRectF(10, 0, width() - 20, 30), Qt::AlignVCenter | Qt::AlignLeft, title);
+        p.drawText(QRectF(10, 0, width() - 20, 30), Qt::AlignVCenter | Qt::AlignRight, tr("click a picture to take it — Esc closes"));
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        for (int i = 0; i < cells.size(); ++i) {
+            const Cell &c = cells[i];
+            const QRectF b = box(i), pic = b.adjusted(0, 0, 0, -18);
+            if (!c.pm.isNull()) {
+                QSizeF s = QSizeF(c.pm.size()).scaled(pic.size(), Qt::KeepAspectRatio);
+                p.drawPixmap(QRectF(pic.center() - QPointF(s.width() / 2, s.height() / 2), s), c.pm, QRectF(c.pm.rect()));
+            } else {
+                p.setPen(QColor(120, 116, 108));
+                p.drawText(pic, Qt::AlignCenter, c.failed ? tr("failed") : tr("..."));
+            }
+            if (c.current || i == hover) {
+                p.setPen(QPen(c.current ? QColor(235, 104, 52) : QColor(255, 255, 255, 170), c.current ? 2.5 : 1.5));
+                p.setBrush(Qt::NoBrush);
+                p.drawRect(b);
+            }
+            p.setPen(c.current ? QColor(255, 190, 150) : QColor(230, 226, 218));
+            p.drawText(QRectF(b.left(), b.bottom() - 17, b.width(), 16), Qt::AlignCenter,
+                       p.fontMetrics().elidedText(c.caption, Qt::ElideMiddle, (int)b.width() - 6));
+        }
+    }
+    void mouseMoveEvent(QMouseEvent *e) override
+    {
+        int h = at(eventPos(e));
+        if (h != hover) { hover = h; update(); }
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override
+    {
+        int i = at(eventPos(e));
+        if (i >= 0 && !cells[i].failed) emit taken(i);
+    }
+    void keyPressEvent(QKeyEvent *e) override
+    {
+        if (e->key() == Qt::Key_Escape) emit closed();
+        else QWidget::keyPressEvent(e);
+    }
+
+private:
+    QString title;
+    QVector<Cell> cells;
+    int cols = 3, rows = 3, hover = -1;
 };
 
 /* ---- the histogram ---------------------------------------------------- */
@@ -817,6 +1219,13 @@ public:
             if (progress) { progress->setMaximum(total); progress->setValue(done); progress->setLabelText(tr("%1 (%2 of %3)").arg(name).arg(done + 1).arg(total)); }
         });
         connect(&engine, &Engine::batchDone, this, &MainWindow::onBatchDone);
+        connect(&engine, &Engine::fullReady, this, &MainWindow::onFull);
+        connect(&engine, &Engine::cellReady, this, &MainWindow::onCell);
+        loupeTimer.setSingleShot(true);
+        loupeTimer.setInterval(450);
+        /* a full-size render holds the preview up while it runs, so it is
+         * made only while the pointer is on the picture to look through it */
+        connect(&loupeTimer, &QTimer::timeout, this, [this]() { if (view->loupeOn() && view->pointerInside()) requestFull(view->shownKind()); });
         renderTimer.setSingleShot(true);
         renderTimer.setInterval(60);
         connect(&renderTimer, &QTimer::timeout, this, &MainWindow::render);
@@ -939,13 +1348,16 @@ public:
     bool selftest();
     void renderTo(const QString &out);
     void exercise();
-    void screenshotAfterRender(const QString &out) { shotPath = out; failFast = true; }
+    int phase = 0;
+    void screenshotAfterRender(const QString &out, const QString &show) { shotPath = out; demo = show; failFast = true; }
 
 signals:
     void firstRender();
     void renderDone();
     void exportFinished(bool ok);
     void batchFinished(int written, int failed);
+    void fullDone(int kind);
+    void sheetDone();
 
 protected:
     void dragEnterEvent(QDragEnterEvent *e) override { if (e->mimeData()->hasUrls()) e->acceptProposedAction(); }
@@ -956,12 +1368,13 @@ protected:
     }
     void keyPressEvent(QKeyEvent *e) override
     {
-        if (e->key() == Qt::Key_Backslash && !e->isAutoRepeat()) view->showOriginal(true);
+        if (e->key() == Qt::Key_Backslash && !e->isAutoRepeat()) view->holdOriginal(true);
+        else if (e->key() == Qt::Key_Escape && stack->currentWidget() == sheet) closeSheet();
         else QMainWindow::keyPressEvent(e);
     }
     void keyReleaseEvent(QKeyEvent *e) override
     {
-        if (e->key() == Qt::Key_Backslash && !e->isAutoRepeat()) view->showOriginal(false);
+        if (e->key() == Qt::Key_Backslash && !e->isAutoRepeat()) view->holdOriginal(false);
         else QMainWindow::keyReleaseEvent(e);
     }
 
@@ -974,7 +1387,14 @@ private:
         column->setContentsMargins(0, 0, 0, 0);
         column->setSpacing(0);
         view = new ImageView;
-        column->addWidget(view, 1);
+        sheet = new SheetView;
+        stack = new QStackedWidget;
+        stack->addWidget(view);
+        stack->addWidget(sheet);
+        column->addWidget(stack, 1);
+        connect(view, &ImageView::loupeWants, this, [this](int kind) { requestFull((Kind)kind); });
+        connect(sheet, &SheetView::taken, this, &MainWindow::takeCell);
+        connect(sheet, &SheetView::closed, this, [this]() { closeSheet(); });
         strip = new QListWidget;
         strip->setViewMode(QListView::IconMode);
         strip->setFlow(QListView::LeftToRight);
@@ -1261,13 +1681,87 @@ private:
             box.exec();
         });
 
-        originalAct = act(viewMenu, tr("&Original"), QKeySequence(), tr("Show the file as it came (or hold the \\ key)"), [this]() { view->showOriginal(originalAct->isChecked()); });
-        originalAct->setCheckable(true);
-        actualAct = act(viewMenu, tr("&Actual size (1:1)"), QKeySequence(tr("Ctrl+1")), tr("One picture pixel to one screen pixel, rendered at full size: the honest view of grain and sharpness. Drag to move about"), [this]() {
+        /* what is on view: the file, a pinned look, or the look being made */
+        QActionGroup *shownGroup = new QActionGroup(this);
+        shownAct[Original] = act(viewMenu, tr("&Original"), QKeySequence(), tr("Show the file as it came (or hold the \\ key)"), [this]() { setShown(Original); });
+        shownAct[Pinned] = act(viewMenu, tr("&A"), QKeySequence(Qt::Key_A), tr("Show A, the look you pinned; press again for the current one"), [this]() { setShown(view->shownKind() == Pinned ? Current : Pinned); });
+        shownAct[Current] = act(viewMenu, tr("&Current"), QKeySequence(), tr("Show the look as the controls have it"), [this]() { setShown(Current); });
+        for (QAction *a : shownAct) { a->setCheckable(true); shownGroup->addAction(a); }
+        shownAct[Current]->setChecked(true);
+        shownAct[Pinned]->setEnabled(false);
+        pinAct = act(viewMenu, tr("&Pin as A"), QKeySequence(Qt::Key_P), tr("Keep the current picture and its look as A, then change things and compare: A shows it, the wipe lays it beside the new one"), [this]() { pin(); });
+        takeAct = act(viewMenu, tr("Take A's &look"), QKeySequence(), tr("Put the controls back to the look pinned as A"), [this]() {
+            if (pinnedRecipe.isEmpty()) return;
+            applyRecipe(pinnedRecipe);
+            undoCommit();
+            setShown(Current);
+            say(tr("the controls are A's look again"));
+        });
+        takeAct->setEnabled(false);
+        viewMenu->addSeparator();
+        wipeAct = act(viewMenu, tr("&Wipe"), QKeySequence(Qt::Key_W), tr("Two pictures under a divider you drag, lined up on the photograph even when one is cropped, bordered or straightened"), [this]() {
+            view->setWipe(wipeAct->isChecked());
+            if (wipeAct->isChecked()) say(tr("wipe: %1 left, %2 right — drag across the picture").arg(ImageView::kindName(view->leftKind()), ImageView::kindName(view->shownKind())));
+        });
+        wipeAct->setCheckable(true);
+        QMenu *againstMenu = viewMenu->addMenu(tr("Wipe a&gainst"));
+        QActionGroup *againstGroup = new QActionGroup(this);
+        static const char *againstNames[3] = {"the original", "A", "the current look"};
+        for (int k = 0; k < 3; ++k) {
+            againstAct[k] = againstMenu->addAction(tr(againstNames[k]));
+            againstAct[k]->setCheckable(true);
+            againstGroup->addAction(againstAct[k]);
+            connect(againstAct[k], &QAction::triggered, this, [this, k]() { view->setWipeAgainst((Kind)k); });
+        }
+        againstAct[Original]->setChecked(true);
+        againstAct[Pinned]->setEnabled(false);
+        loupeAct = act(viewMenu, tr("&Loupe"), QKeySequence(Qt::Key_L), tr("A magnifier under the pointer showing the full-size render, one pixel to one: grain and sharpness without leaving the fitted view"), [this]() {
+            view->setLoupe(loupeAct->isChecked());
+            if (loupeAct->isChecked() && source) { requestFull(view->shownKind()); say(tr("loupe: move the pointer over the picture")); }
+        });
+        loupeAct->setCheckable(true);
+        actualAct = act(viewMenu, tr("Actual &size (1:1)"), QKeySequence(tr("Ctrl+1")), tr("One picture pixel to one screen pixel, rendered at full size. Drag to move about"), [this]() {
             view->setActualSize(actualAct->isChecked());
             schedule();
         });
         actualAct->setCheckable(true);
+        viewMenu->addSeparator();
+        bracketAct = act(viewMenu, tr("&Bracket"), QKeySequence(Qt::Key_B), tr("Small renders stepping one control - or every film, or every lens - in a grid; click one to take it"), [this]() {
+            if (stack->currentWidget() == sheet) closeSheet(); else runBracket(axis->currentData().toByteArray());
+        });
+        axis = new QComboBox;
+        axis->setToolTip(tr("What the bracket steps"));
+        static const char *axes[][2] = {
+            {"ev", "exposure"}, {"develop", "development"}, {"strength", "strength"}, {"age", "age"}, {"halation", "halation"},
+            {"edge", "edge effects"}, {"temp", "warm / cool"}, {"shadows", "shadows"}, {"contrast", "contrast"}, {"grad", "grad filter"},
+            {"radial", "radial filter"}, {"rotate", "straighten"}, {"distortion", "distortion"}, {"sharpen", "sharpen"},
+            {"keystonev", "keystone"}, {"grainamount", "grain amount"}, {"grainsize", "grain size"},
+            {"aperture", "aperture (of the real lens)"}, {"glass", "real lenses (contact sheet)"}, {"film", "film stocks (contact sheet)"}};
+        for (auto &a : axes) axis->addItem(tr(a[1]), QByteArray(a[0]));
+
+        /* looks kept by name: files in looks/ beside the pictures, which
+         * is where 'polajuice serve' keeps and finds them too */
+        QMenu *looksMenu = menuBar()->insertMenu(helpMenu->menuAction(), new QMenu(tr("&Looks"), this))->menu();
+        connect(looksMenu, &QMenu::aboutToShow, this, [this, looksMenu]() {
+            looksMenu->clear();
+            QAction *keep = looksMenu->addAction(tr("&Keep this look…\tCtrl+K"));
+            connect(keep, &QAction::triggered, this, [this]() { keepLookDialog(); });
+            const QStringList names = keptLooks();
+            looksMenu->addSeparator();
+            for (const QString &name : names) connect(looksMenu->addAction(name), &QAction::triggered, this, [this, name]() { applyLook(name); });
+            if (names.isEmpty()) looksMenu->addAction(tr("(no looks kept here yet)"))->setEnabled(false);
+            else {
+                looksMenu->addSeparator();
+                QMenu *del = looksMenu->addMenu(tr("&Delete a kept look"));
+                for (const QString &name : names) connect(del->addAction(name), &QAction::triggered, this, [this, name]() {
+                    if (QFile::remove(QDir(looksDir()).filePath(name + QStringLiteral(".recipe")))) say(tr("deleted the look '%1'").arg(name));
+                });
+            }
+            looksMenu->addSeparator();
+            looksMenu->addAction(tr("kept in %1").arg(QDir::toNativeSeparators(looksDir())))->setEnabled(false);
+        });
+        QShortcut *keepKey = new QShortcut(QKeySequence(tr("Ctrl+K")), this);
+        connect(keepKey, &QShortcut::activated, this, [this]() { keepLookDialog(); });
 
         act(helpMenu, tr("The &guide"), QKeySequence::HelpContents, tr("Open the guide"), [this]() {
             char buf[4096];
@@ -1291,13 +1785,19 @@ private:
         bar->addAction(undoAct);
         bar->addAction(redoAct);
         bar->addSeparator();
-        bar->addAction(originalAct);
+        bar->addAction(shownAct[Original]);
+        bar->addAction(shownAct[Pinned]);
+        bar->addAction(shownAct[Current]);
+        bar->addAction(pinAct);
+        bar->addSeparator();
+        bar->addAction(wipeAct);
+        bar->addAction(loupeAct);
         bar->addAction(actualAct);
         bar->addSeparator();
-        bar->addAction(loadAct);
-        bar->addAction(saveAct);
-        bar->addAction(copyAct);
+        bar->addWidget(axis);
+        bar->addAction(bracketAct);
         bar->addSeparator();
+        (void)loadAct; (void)saveAct; (void)copyAct;     /* in the menus: the bar is for the picture */
         bar->addAction(exportAct);
         bar->addAction(batchAct);
         bar->setToolButtonStyle(Qt::ToolButtonTextOnly);
@@ -1347,8 +1847,16 @@ private:
         busy(false);
         if (!loadedSource) { complain(tr("could not open: %1").arg(error)); return; }
         source = loadedSource;
+        closeSheet();
         view->clear();
         view->setHint(tr("rendering ..."));
+        for (int k = 0; k < 3; ++k) { ++engine.fullToken[k]; fullPending[k] = false; }
+        pinnedRecipe.clear();
+        pinnedParams.clear();
+        shownAct[Pinned]->setEnabled(false);
+        againstAct[Pinned]->setEnabled(false);
+        takeAct->setEnabled(false);
+        setShown(Current);
         const QFileInfo info(source->path);
         setWindowTitle(QStringLiteral("%1 — polajuice").arg(info.fileName()));
         QSettings().setValue(QStringLiteral("dir"), info.absolutePath());
@@ -1364,7 +1872,11 @@ private:
     {
         if (r.generation != generation) return;       /* a newer look is on its way */
         if (!r.error.isEmpty()) { complain(r.error); return; }
-        view->setImages(r.image, r.original);
+        if (r.recipe != lastRecipe) dropFull(Current);       /* the loupe's full-size picture is of another look */
+        view->setLayer(Current, r.image, r.geo);
+        if (!r.original.isNull()) view->setLayer(Original, r.original, r.originalGeo);
+        renderedParams = r.params;
+        if (view->loupeOn()) loupeTimer.start();
         histogram->setImage(r.image);
         clipping->setText(histogram->summary());
         graph->setCurve(r);
@@ -1373,11 +1885,258 @@ private:
         if (complaining) { complaining = false; statusBar()->clearMessage(); }
         if (!rendered) { rendered = true; emit firstRender(); }
         emit renderDone();
-        if (!shotPath.isEmpty()) {
-            const QString path = shotPath;
-            shotPath.clear();
-            QTimer::singleShot(150, this, [this, path]() { grab().save(path); QCoreApplication::exit(0); });
+        if (!shotPath.isEmpty() && !shotArmed) {
+            shotArmed = true;
+            auto snap = [this]() { const QString path = shotPath; QTimer::singleShot(200, this, [this, path]() { grab().save(path); QCoreApplication::exit(0); }); };
+            if (demo == QLatin1String("wipe")) { wipeAct->setChecked(true); view->setWipe(true); snap(); }
+            else if (demo == QLatin1String("loupe")) {
+                loupeAct->setChecked(true);
+                view->setLoupe(true);
+                view->setPointer(QPointF(view->width() * 0.45, view->height() * 0.4));
+                connect(this, &MainWindow::fullDone, this, snap);
+                requestFull(Current);
+            } else if (demo.startsWith(QLatin1String("bracket:"))) {
+                connect(this, &MainWindow::sheetDone, this, snap);
+                runBracket(demo.mid(8).toLatin1());
+            } else snap();
         }
+    }
+
+    /* ---- A, the loupe's full-size pictures ---- */
+    void setShown(Kind k)
+    {
+        if (k == Pinned && !view->has(Pinned)) k = Current;
+        view->setShown(k);
+        shownAct[k]->setChecked(true);
+        if (view->loupeOn() && source) requestFull(view->shownKind());
+    }
+
+    void pin()
+    {
+        if (!view->has(Current)) return;
+        view->pin();
+        fullPending[Pinned] = false;
+        ++engine.fullToken[Pinned];
+        pinnedParams = renderedParams;
+        pinnedRecipe = lastRecipe;
+        shownAct[Pinned]->setEnabled(true);
+        againstAct[Pinned]->setEnabled(true);
+        takeAct->setEnabled(true);
+        againstAct[Pinned]->setChecked(true);
+        view->setWipeAgainst(Pinned);
+        say(tr("pinned as A — change the look, then A shows it again and W wipes between the two"));
+    }
+
+    void dropFull(Kind k)
+    {
+        ++engine.fullToken[k];
+        fullPending[k] = false;
+        view->setFull(k, QImage());
+    }
+
+    /* the loupe needs the picture at full size: made once per look, off
+     * the window's thread, and only when something asks */
+    void requestFull(Kind k)
+    {
+        if (!source || view->hasFull(k) || fullPending[k]) return;
+        if (k == Pinned && pinnedParams.isEmpty()) return;
+        if (k == Current && renderedParams.isEmpty()) return;
+        fullPending[k] = true;
+        Job job;
+        job.kind = Job::Full;
+        job.source = source;
+        job.tag = k;
+        job.token = ++engine.fullToken[k];
+        job.params = k == Pinned ? pinnedParams : renderedParams;
+        engine.post(job);
+    }
+
+    void onFull(int tag, quint64 token, const QImage &image, const QString &error)
+    {
+        if (token != engine.fullToken[tag]) return;      /* the look moved on */
+        fullPending[tag] = false;
+        if (!error.isEmpty()) { complain(error); return; }
+        view->setFull((Kind)tag, image);
+        emit fullDone(tag);
+    }
+
+    /* ---- brackets and contact sheets ---- */
+    static Params with(Params p, const QByteArray &key, const QByteArray &value)
+    {
+        for (Pair &pair : p) if (pair.first == key) pair.second = value;
+        return p;
+    }
+
+public:
+    /* the cells a bracket over 'key' would have, around the controls as they are */
+    QVector<SheetView::Cell> bracketCells(const QByteArray &key) const
+    {
+        QVector<SheetView::Cell> cells;
+        auto number = [&cells](double v, double cur, bool sign) {
+            SheetView::Cell c;
+            c.value = QByteArray::number(v, 'g', 6);
+            c.caption = (sign && v > 0 ? QStringLiteral("+") : QString()) + QString::number(v, 'g', 6);
+            c.current = std::fabs(v - cur) < 1e-6;
+            cells << c;
+        };
+        auto around = [&](double cur, double span, double step, double lo, double hi) {
+            for (double d = -span; d <= span + 1e-9; d += step) {
+                double v = std::round((cur + d) * 1000.0) / 1000.0;
+                if (v >= lo - 1e-9 && v <= hi + 1e-9) number(v, cur, true);
+            }
+        };
+        auto fixed = [&](std::initializer_list<double> list, double cur) { for (double v : list) number(v, cur, false); };
+        auto named = [&cells](const QByteArray &value, const QString &caption, bool current) {
+            SheetView::Cell c;
+            c.value = value; c.caption = caption; c.current = current;
+            cells << c;
+        };
+        const double cur = rows.contains(key) ? rows[key]->value() : 0.0;
+        if (key == "ev") around(cur, 1.0, 0.25, -4, 4);
+        else if (key == "temp" || key == "shadows") around(cur, 1.0, 0.25, -2, 2);
+        else if (key == "rotate") around(cur, 2.0, 0.5, -15, 15);
+        else if (key == "strength") fixed({0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1}, cur);
+        else if (key == "age") fixed({0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1}, cur);
+        else if (key == "halation" || key == "edge" || key == "sharpen") fixed({0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2}, cur);
+        else if (key == "contrast") fixed({-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1}, cur);
+        else if (key == "grad") fixed({0, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3}, cur);
+        else if (key == "distortion") fixed({-0.12, -0.09, -0.06, -0.03, 0, 0.03, 0.06, 0.09, 0.12}, cur);
+        else if (key == "radial") fixed({-1.5, -1, -0.5, -0.25, 0, 0.25, 0.5, 1, 1.5}, cur);
+        else if (key == "keystonev") fixed({-0.6, -0.4, -0.2, -0.1, 0, 0.1, 0.2, 0.4, 0.6}, cur);
+        else if (key == "grainamount") fixed({0, 0.3, 0.5, 0.7, 1, 1.5, 2, 3, 4}, cur);
+        else if (key == "grainsize") fixed({0.5, 0.7, 1, 1.3, 1.6, 2, 2.5, 3, 4}, cur);
+        else if (key == "develop") {
+            static const char *modes[] = {"pull-2", "pull-1", "normal", "push+1", "push+2", "push+3", "push+4", "cross", "cross+1"};
+            for (const char *m : modes) named(m, QString::fromLatin1(m), develop->currentText().trimmed() == QLatin1String(m));
+        } else if (key == "aperture") {
+            /* the chosen lens, stop by stop */
+            for (int i = 0; lensIndex() > 0 && i < aperture->count(); ++i)
+                named(aperture->itemData(i).toByteArray(), i ? aperture->itemText(i) : tr("wide open"), i == aperture->currentIndex());
+        } else if (key == "glass") {
+            for (size_t i = 0; i < pj_glass_count(); ++i) named(pj_glass_at(i)->id, QString::fromLatin1(pj_glass_at(i)->id), glass->currentData().toByteArray() == pj_glass_at(i)->id);
+        } else if (key == "film") {
+            /* every stock the camera takes, as its menu lists them */
+            for (int i = 0; i < film->count(); ++i) {
+                const QByteArray stem = film->itemData(i).toByteArray();
+                if (!stem.isEmpty() && stem != "auto" && stem != "none") named(stem, QString::fromUtf8(stem), i == film->currentIndex());
+            }
+        }
+        return cells;
+    }
+
+private:
+    void runBracket(const QByteArray &key)
+    {
+        if (!source) { complain(tr("open a photograph first")); return; }
+        const QVector<SheetView::Cell> cells = bracketCells(key);
+        if (cells.isEmpty()) {
+            complain(key == "film" ? tr("no film library here, or this camera takes no film") : key == "aperture" ? tr("choose a real lens first (the Lens tab)") : tr("nothing to bracket"));
+            return;
+        }
+        sheetKey = key;
+        const QString what = axis->itemText(qMax(0, axis->findData(key)));
+        sheet->begin(key == "film" ? tr("contact sheet — %1 stocks for %2").arg(cells.size()).arg(QString::fromLatin1(camera->currentData().toByteArray()))
+                     : key == "glass" ? tr("contact sheet — %1 real lenses").arg(cells.size())
+                     : key == "aperture" ? tr("bracket — %1, stop by stop").arg(QString::fromLatin1(glass->currentData().toByteArray()))
+                     : tr("bracket — %1").arg(what), cells);
+        stack->setCurrentWidget(sheet);
+        sheet->setFocus();
+        const quint64 token = ++engine.sheetToken;
+        const Params base = params();
+        const int edge = (int)(qMax(view->width(), view->height()) * devicePixelRatioF() / sheet->columns());
+        for (int i = 0; i < cells.size(); ++i) {
+            Job job;
+            job.kind = Job::Cell;
+            job.source = source;
+            job.params = with(base, key, cells[i].value);
+            job.maxDim = (size_t)qBound(200, (edge / 50) * 50, 600);
+            job.token = token;
+            job.index = i;
+            engine.post(job);
+        }
+        say(tr("bracket: rendering %1 pictures ...").arg(cells.size()));
+    }
+
+    void onCell(quint64 token, int index, const QImage &image, const QString &error)
+    {
+        if (token != engine.sheetToken) return;
+        sheet->setCell(index, image, !error.isEmpty());
+        if (sheet->finished() == sheet->count()) { say(tr("click a picture to take it; Esc closes")); emit sheetDone(); }
+        else say(tr("bracket: %1 of %2").arg(sheet->finished()).arg(sheet->count()));
+    }
+
+    void takeCell(int index)
+    {
+        const QByteArray value = sheet->cell(index).value, key = sheetKey;
+        closeSheet();
+        if (key == "develop") develop->setCurrentText(QString::fromLatin1(value));
+        else if (key == "aperture") setAperture(value.toDouble());
+        else if (key == "glass") { loading = true; glass->setCurrentIndex(qMax(0, glass->findData(value))); loading = false; lensChanged(); }
+        else if (key == "film") { loading = true; film->setCurrentIndex(qMax(0, film->findData(value))); loading = false; }
+        else if (rows.contains(key)) rows[key]->set(value.toDouble());
+        changed();
+        say(tr("took %1 = %2").arg(QString::fromLatin1(key), sheet->cell(index).caption));
+    }
+
+    void closeSheet()
+    {
+        ++engine.sheetToken;                 /* cells still waiting are dropped */
+        if (stack->currentWidget() == sheet) { stack->setCurrentWidget(view); view->setFocus(); }
+    }
+
+    /* ---- looks kept by name ---- */
+public:
+    QString looksDir() const
+    {
+        if (!looksOverride.isEmpty()) return looksOverride;
+        const QString base = source ? QFileInfo(source->path).absolutePath() : !folder.isEmpty() ? folder : lastDir();
+        return QDir(base).filePath(QStringLiteral("looks"));
+    }
+    /* one path component, nothing hidden: the server's rule, so a look
+     * kept here is one the page lists */
+    static bool lookNameOk(const QString &name)
+    {
+        if (name.isEmpty() || name.size() > 120 || name.startsWith(QLatin1Char('.'))) return false;
+        for (const QChar c : name) if (c == QLatin1Char('/') || c == QLatin1Char('\\') || c.unicode() < 32) return false;
+        return true;
+    }
+    QStringList keptLooks() const
+    {
+        QStringList names;
+        for (const QString &file : QDir(looksDir()).entryList({QStringLiteral("*.recipe")}, QDir::Files, QDir::Name | QDir::IgnoreCase))
+            names << file.left(file.size() - 7);
+        return names;
+    }
+    QString keepLook(const QString &name)
+    {
+        if (!lookNameOk(name)) return tr("a look's name cannot be empty, start with a dot, or contain a slash");
+        if (!QDir().mkpath(looksDir())) return tr("cannot make %1").arg(QDir::toNativeSeparators(looksDir()));
+        QFile f(QDir(looksDir()).filePath(name + QStringLiteral(".recipe")));
+        /* the engine's own text when the picture on view is this look:
+         * it names the film the camera chose */
+        const bool settled = !lastRecipe.isEmpty() && renderedParams == params();
+        if (!f.open(QIODevice::WriteOnly) || f.write((settled ? lastRecipe : stateText()).toUtf8()) < 0) return tr("cannot write %1").arg(f.fileName());
+        return QString();
+    }
+    bool applyLook(const QString &name)
+    {
+        QFile f(QDir(looksDir()).filePath(name + QStringLiteral(".recipe")));
+        if (!f.open(QIODevice::ReadOnly)) { complain(tr("the look '%1' is gone").arg(name)); return false; }
+        const QString note = applyRecipe(QString::fromUtf8(f.readAll()));
+        undoCommit();
+        if (note.isEmpty()) say(tr("look '%1'").arg(name)); else complain(tr("look '%1' — %2").arg(name, note));
+        return true;
+    }
+
+private:
+    void keepLookDialog()
+    {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, tr("Keep this look"), tr("A name for the look (it is kept as looks/NAME.recipe beside the pictures):"), QLineEdit::Normal, QString(), &ok).trimmed();
+        if (!ok || name.isEmpty()) return;
+        const QString error = keepLook(name);
+        if (error.isEmpty()) say(tr("kept %1").arg(QDir::toNativeSeparators(QDir(looksDir()).filePath(name + QStringLiteral(".recipe")))));
+        else complain(error);
     }
 
     /* ---- camera, film, lens ---- */
@@ -1725,13 +2484,19 @@ private:
     quint64 generation = 0;
     bool loading = false, undoing = false, rendered = false, complaining = false, failFast = false;
     int quality = 92;
-    QString lastRecipe, folder, shotPath;
-    QTimer renderTimer, undoTimer, thumbTimer;
+    QString lastRecipe, folder, shotPath, demo, pinnedRecipe, looksOverride;
+    Params renderedParams, pinnedParams;
+    bool fullPending[3] = {false, false, false}, shotArmed = false;
+    QByteArray sheetKey;
+    QTimer renderTimer, undoTimer, thumbTimer, loupeTimer;
     QStringList undoStack;
     int undoIndex = -1;
     std::vector<Spec> extra;
 
     ImageView *view = nullptr;
+    SheetView *sheet = nullptr;
+    QStackedWidget *stack = nullptr;
+    QComboBox *axis = nullptr;
     Histogram *histogram = nullptr;
     ToneGraph *graph = nullptr;
     QListWidget *strip = nullptr;
@@ -1742,7 +2507,9 @@ private:
               *grain = nullptr, *crop = nullptr, *glass = nullptr, *aperture = nullptr;
     QLineEdit *seed = nullptr;
     QMap<QByteArray, ParamRow *> rows;
-    QAction *undoAct = nullptr, *redoAct = nullptr, *exportAct = nullptr, *batchAct = nullptr, *originalAct = nullptr, *actualAct = nullptr;
+    QAction *undoAct = nullptr, *redoAct = nullptr, *exportAct = nullptr, *batchAct = nullptr, *actualAct = nullptr,
+            *shownAct[3] = {nullptr, nullptr, nullptr}, *againstAct[3] = {nullptr, nullptr, nullptr},
+            *pinAct = nullptr, *takeAct = nullptr, *wipeAct = nullptr, *loupeAct = nullptr, *bracketAct = nullptr;
     QProgressDialog *progress = nullptr;
 };
 
@@ -1756,29 +2523,85 @@ void MainWindow::renderTo(const QString &out)
     connect(this, &MainWindow::firstRender, this, [this, out]() { exportTo(out); });
 }
 
-/* the paths a dialog would lead to, walked without one: a full-size
- * render at actual size, the original, then the folder through the look */
+/* The paths the mouse would take, walked without one, each step waiting
+ * for the render before it: pin A and change the look; A and the wipe;
+ * the loupe's full-size picture; a bracket, and a cell taken from it; a
+ * look kept and brought back; actual size; then the folder. */
 void MainWindow::exercise()
 {
     failFast = true;
+    auto fail = [](const char *what) { fprintf(stderr, "polajuice-qt: exercise: %s\n", what); QCoreApplication::exit(1); };
     connect(this, &MainWindow::batchFinished, this, [](int written, int failed) { QCoreApplication::exit(written > 0 && failed == 0 ? 0 : 1); });
-    connect(this, &MainWindow::renderDone, this, [this]() {
-        static int step = 0;
-        if (++step == 1) {
+    connect(this, &MainWindow::renderDone, this, [this, fail]() {
+        if (phase == 0) {
+            phase = 1;
+            pin();
+            if (!view->has(Pinned) || !shownAct[Pinned]->isEnabled() || pinnedRecipe.isEmpty()) return fail("pin as A");
+            rows["ev"]->set(1.0);
+            changed();
+        } else if (phase == 1) {
+            phase = 2;
+            if (!lastRecipe.contains(QStringLiteral("\nev=1\n")) || pinnedRecipe.contains(QStringLiteral("\nev=1\n"))) return fail("A kept the look it was pinned with");
+            setShown(Pinned);
+            if (view->shownKind() != Pinned || !shownAct[Pinned]->isChecked()) return fail("show A");
+            view->grab();
+            setShown(Current);
+            wipeAct->setChecked(true);
+            view->setWipe(true);
+            if (view->leftKind() != Pinned) return fail("after a pin the wipe is against A");
+            view->setWipeAt(0.3);
+            const Placement pl = view->placement();
+            if (!pl.wiping || pl.left.width() <= 0 || std::fabs(view->dividerAt(pl) - (pl.frameLeft + 0.3 * (pl.frameRight - pl.frameLeft))) > 1e-6) return fail("the wipe's divider");
+            view->grab();
+            view->setWipeAgainst(Original);
+            if (view->leftKind() != Original || !view->placement().wiping) return fail("wipe against the original");
+            view->grab();
+            wipeAct->setChecked(false);
+            view->setWipe(false);
+            loupeAct->setChecked(true);
+            view->setLoupe(true);
+            view->setPointer(QPointF(view->width() / 2.0, view->height() / 2.0));
+            requestFull(Current);
+        } else if (phase == 4) {
+            phase = 5;
+            if (rows["ev"]->value() != 0.0 || stack->currentWidget() != view) return fail("a bracket cell taken");
+            /* a look kept by name, changed, and brought back */
+            if (!keepLook(QStringLiteral("exercise look")).isEmpty() || !keptLooks().contains(QStringLiteral("exercise look"))) return fail("keep a look");
+            rows["contrast"]->set(0.4);
+            if (!applyLook(QStringLiteral("exercise look")) || rows["contrast"]->value() != 0.0) return fail("a kept look brought back");
             actualAct->setChecked(true);
             view->setActualSize(true);
             render();
-        } else if (step == 2) {
-            if (view->imageSize().width() < (int)source->width / 2) { fprintf(stderr, "polajuice-qt: actual size is not the full render\n"); QCoreApplication::exit(1); return; }
-            originalAct->setChecked(true);
-            view->showOriginal(true);
+        } else if (phase == 5) {
+            phase = 6;
+            if (view->imageSize().width() < (int)source->width / 2) return fail("actual size is not the full render");
+            view->holdOriginal(true);
             view->grab();
-            view->showOriginal(false);
+            view->holdOriginal(false);
             QStringList files;
             for (int i = 0; i < strip->count(); ++i) files << strip->item(i)->data(Qt::UserRole).toString();
             if (files.isEmpty()) files << source->path;
             batchFiles(files);
         }
+    });
+    connect(this, &MainWindow::fullDone, this, [this, fail](int kind) {
+        if (phase != 2 || kind != Current) return;
+        phase = 3;
+        /* the loupe's picture is the full render: the size the export would be */
+        if (view->fullSize(Current).width() < view->imageSize().width() || view->fullSize(Current).width() > (int)source->width + 400) return fail("the loupe's full-size picture");
+        view->grab();
+        loupeAct->setChecked(false);
+        view->setLoupe(false);
+        runBracket("ev");
+        if (stack->currentWidget() != sheet || sheet->count() != 9) return fail("a bracket of nine");
+    });
+    connect(this, &MainWindow::sheetDone, this, [this, fail]() {
+        if (phase != 3) return;
+        phase = 4;
+        for (int i = 0; i < sheet->count(); ++i) if (sheet->cell(i).pm.isNull() || sheet->cell(i).failed) return fail("a bracket cell did not render");
+        if (!sheet->cell(4).current || sheet->cell(0).value != "0") return fail("the bracket's cells");
+        sheet->grab();
+        takeCell(0);
     });
 }
 
@@ -1862,10 +2685,147 @@ bool MainWindow::selftest()
     emit graph->bandFlattened(1);
     CHECK(rows["tone2width"]->value() == 1.6 && rows["tone2"]->value() == 0.0, "width and flatten");
 
+    /* the wipe: two pictures lie so that the same point of the file is
+     * under the same point of the screen, whatever each one's crop, print
+     * border, trim, turn or size */
+    {
+        PjRenderOptions o;
+        memset(&o, 0, sizeof o);
+        o.strength = 1.0f;
+        PjGeometry eg;
+        CHECK(pj_render_geometry_opt("polaroid-600", 900, 600, &o, &eg), "geometry of an instant print");
+        const Geo print = Geo::of(eg), file = Geo::identity(900, 600);
+        CHECK(print.outW > print.cropW && print.placeX > 0 && print.cropW < 900, "an instant print is cropped and bordered");
+        o.rotate = 6.0f; o.trim_x = 0.1f; o.trim_y = 0.05f; o.trim_w = 0.8f; o.trim_h = 0.9f;
+        CHECK(pj_render_geometry_opt("35mm-negative", 450, 300, &o, &eg), "geometry of a straightened, trimmed frame");
+        const Geo turned = Geo::of(eg);                      /* and at half the size */
+        CHECK(turned.rot == 6.0 && turned.trimX > 0 && turned.origW == 450, "a trimmed frame's geometry");
+        const Geo *pairs[3][2] = {{&print, &file}, {&print, &turned}, {&file, &turned}};
+        for (auto &pair : pairs)
+            for (int actual = 0; actual < 2; ++actual) {
+                const Placement pl = placeWipe(*pair[0], *pair[1], 1000, 700, actual != 0, QPointF(0, 0));
+                CHECK(pl.valid && pl.wiping && pl.frameRight > pl.frameLeft, "a wipe was not placed");
+                const Geo gL = pair[1]->scaled(pair[0]->origW / pair[1]->origW);
+                const QPointF probes[3] = {QPointF(pair[0]->origW / 2, pair[0]->origH / 2), QPointF(pair[0]->origW * 0.3, pair[0]->origH * 0.6), QPointF(pair[0]->origW * 0.7, pair[0]->origH * 0.4)};
+                for (const QPointF &f : probes) {
+                    /* the shown picture is drawn straight; the left one turned by the difference about the pivot */
+                    const QPointF a = pl.shown.topLeft() + pair[0]->fromFile(f) * pl.sc;
+                    QPointF b = pl.left.topLeft() + gL.fromFile(f) * pl.sc;
+                    QTransform t;
+                    t.translate(pl.pivot.x(), pl.pivot.y());
+                    t.rotate(pl.rot);
+                    t.translate(-pl.pivot.x(), -pl.pivot.y());
+                    b = t.map(b);
+                    Geo straight = *pair[0];
+                    straight.rot = 0;                      /* on screen the shown picture is not turned back */
+                    const QPointF want = pl.shown.topLeft() + straight.fromFile(QPointF(pair[0]->origW / 2, pair[0]->origH / 2) +
+                                         QTransform().rotate(pair[0]->rot).map(f - QPointF(pair[0]->origW / 2, pair[0]->origH / 2))) * pl.sc;
+                    CHECK(QLineF(a, want).length() < 1e-6, "a picture's own geometry");
+                    CHECK(QLineF(a, b).length() < 0.75, "the wipe's two pictures do not coincide");
+                }
+                if (!actual) CHECK(pl.shown.width() <= 1000.0 * pair[0]->outW / qMax(1.0, pair[0]->cropW) + 1 && pl.sc > 0, "the fit is on the photographs");
+            }
+    }
+    /* and that geometry is the engine's: a bright mark at a known point of
+     * the file is found in the render where the geometry says it is -
+     * through a print's crop and border, and through a turn and a trim */
+    {
+        PjError e = {{0}};
+        PjImage *card = pj_image_new(300, 200, &e);
+        CHECK(card, "a test card");
+        float *px = pj_image_pixels(card);
+        for (int i = 0; i < 300 * 200 * 3; ++i) px[i] = 0.02f;
+        for (int y = 67; y < 73; ++y) for (int x = 197; x < 203; ++x) for (int c = 0; c < 3; ++c) px[(y * 300 + x) * 3 + c] = 0.9f;
+        const QPointF mark(200.0, 70.0);
+        const char *looks[2] = {"camera=polaroid-600\nfilm=none\ngrainamount=0\nhalation=0\n",
+                                "camera=35mm-negative\nfilm=none\ngrainamount=0\nhalation=0\nrotate=6\ntrimx=0.1\ntrimy=0.05\ntrimw=0.8\ntrimh=0.9\n"};
+        for (const char *text : looks) {
+            Params list;
+            for (const QByteArray &line : QByteArray(text).split('\n')) { int eq = line.indexOf('='); if (eq > 0) list << Pair(line.left(eq), line.mid(eq + 1)); }
+            CHECK(Engine::build(&look, list, &error), "a look for the test card");
+            PjGeometry eg;
+            pj_render_geometry_opt(look.camera, 300, 200, &look.options, &eg);
+            PjImage *out = look_render(&look, card, 0, &e);
+            look_release(&look);
+            CHECK(out, "the test card rendered");
+            const QImage image = toQImage(out);
+            pj_image_free(out);
+            const Geo g = Geo::of(eg);
+            CHECK(image.width() == (int)g.outW && image.height() == (int)g.outH, "the render is the size its geometry says");
+            const QPointF want = g.fromFile(mark);
+            /* the mark's center of brightness, in a window about where it should be */
+            double sx = 0, sy = 0, sw = 0;
+            for (int y = qMax(0, (int)want.y() - 14); y < qMin(image.height(), (int)want.y() + 14); ++y)
+                for (int x = qMax(0, (int)want.x() - 14); x < qMin(image.width(), (int)want.x() + 14); ++x) {
+                    const double v = qMax(0, qGray(image.pixel(x, y)) - 90);
+                    sx += v * (x + 0.5); sy += v * (y + 0.5); sw += v;
+                }
+            CHECK(sw > 0, "the mark is not where the geometry puts it");
+            CHECK(QLineF(QPointF(sx / sw, sy / sw), want).length() < 1.5, "the mark is off the place its geometry gives");
+        }
+        pj_image_free(card);
+    }
+    /* which picture is left of the divider */
+    {
+        ImageView v;
+        QImage dot(8, 8, QImage::Format_RGB888);
+        dot.fill(Qt::gray);
+        v.setLayer(Current, dot, Geo());
+        v.setLayer(Original, dot, Geo());
+        CHECK(v.shownKind() == Current && v.leftKind() == Original, "the wipe is against the original by default");
+        v.setWipeAgainst(Pinned);
+        CHECK(v.leftKind() == Original, "without an A the wipe falls back to the original");
+        v.pin();
+        CHECK(v.has(Pinned) && v.leftKind() == Pinned, "the wipe against A");
+        v.setShown(Pinned);
+        CHECK(v.shownKind() == Pinned && v.leftKind() == Current, "showing A, the wipe is against the current look");
+        v.holdOriginal(true);
+        CHECK(v.shownKind() == Original && v.leftKind() == Pinned, "held on the original");
+    }
+    /* brackets: nine around the value, held to the control's range; the
+     * lens's own stops; every lens; nothing without a lens */
+    {
+        rows["ev"]->set(0.0);
+        QVector<SheetView::Cell> cells = bracketCells("ev");
+        CHECK(cells.size() == 9 && cells[0].value == "-1" && cells[8].value == "1" && cells[4].current && cells[5].caption == QStringLiteral("+0.25"), "bracket of exposure");
+        rows["ev"]->set(3.5);
+        CHECK(bracketCells("ev").size() == 7 && bracketCells("ev").last().value == "4", "a bracket stops at the control's end");
+        rows["ev"]->set(0.0);
+        CHECK(bracketCells("develop").size() == 9 && bracketCells("grainsize").size() == 9 && bracketCells("rotate").size() == 9, "the fixed brackets");
+        glass->setCurrentIndex(0);
+        CHECK(bracketCells("aperture").isEmpty(), "an aperture bracket without a lens");
+        glass->setCurrentIndex(glass->findData(QByteArray("helios-44")));
+        cells = bracketCells("aperture");
+        CHECK(cells.size() == 7 && cells[0].value == "0" && cells[0].caption == QStringLiteral("wide open") && cells[0].current && cells[1].value == "2.8", "bracket of the aperture");
+        cells = bracketCells("glass");
+        CHECK((size_t)cells.size() == pj_glass_count() && cells[1].current && cells[1].value == "helios-44", "contact sheet of lenses");
+        glass->setCurrentIndex(0);
+        for (int i = 0; i < axis->count(); ++i) {
+            const QByteArray key = axis->itemData(i).toByteArray();
+            CHECK(key == "develop" || key == "aperture" || key == "glass" || key == "film" || rows.contains(key), "a bracket axis names no control");
+        }
+    }
+    /* looks kept by name: a file a name, listed, brought back, and a name
+     * the server would refuse refused here */
+    {
+        QTemporaryDir tmp;
+        looksOverride = tmp.filePath(QStringLiteral("looks"));
+        CHECK(keptLooks().isEmpty(), "no looks to begin with");
+        rows["shadows"]->set(0.75);
+        CHECK(keepLook(QStringLiteral("evening, warm")).isEmpty(), "keep a look");
+        CHECK(QFile::exists(tmp.filePath(QStringLiteral("looks/evening, warm.recipe"))) && keptLooks() == QStringList{QStringLiteral("evening, warm")}, "the kept look's file");
+        rows["shadows"]->set(0.0);
+        CHECK(applyLook(QStringLiteral("evening, warm")) && rows["shadows"]->value() == 0.75, "a kept look brought back");
+        CHECK(!keepLook(QStringLiteral("../escape")).isEmpty() && !keepLook(QStringLiteral(".hidden")).isEmpty() && !keepLook(QString()).isEmpty(), "a bad look name was accepted");
+        CHECK(lookNameOk(QStringLiteral("ws test")) && !lookNameOk(QStringLiteral("a\\b")), "look names");
+        looksOverride.clear();
+        rows["shadows"]->set(0.0);
+    }
+
     /* an instant camera takes no development */
     camera->setCurrentIndex(camera->findData(QByteArray("polaroid-600")));
     CHECK(!develop->isEnabled(), "an instant camera's development");
-    fprintf(stderr, "polajuice-qt selftest: controls, recipe, command, lens, undo and tone handles agree with the engine\n");
+    fprintf(stderr, "polajuice-qt selftest: controls, recipe, command, lens, undo, tone handles, wipe geometry, brackets and kept looks agree with the engine\n");
     return true;
 }
 
@@ -1887,9 +2847,10 @@ int main(int argc, char **argv)
     QCommandLineOption renderOpt(QStringLiteral("render-to"), QStringLiteral("Render the look at full size to FILE and quit (for tests)."), QStringLiteral("FILE"));
     QCommandLineOption shotOpt(QStringLiteral("screenshot"), QStringLiteral("Save a picture of the window after the first render and quit (for tests)."), QStringLiteral("FILE"));
     QCommandLineOption tabOpt(QStringLiteral("tab"), QStringLiteral("The tab to show (for tests)."), QStringLiteral("N"));
+    QCommandLineOption showOpt(QStringLiteral("show"), QStringLiteral("What the screenshot shows: wipe, loupe or bracket:KEY (for tests)."), QStringLiteral("WHAT"));
     QCommandLineOption testOpt(QStringLiteral("selftest"), QStringLiteral("Check the controls against the engine and quit (for tests)."));
     QCommandLineOption walkOpt(QStringLiteral("exercise"), QStringLiteral("Render at actual size, then apply the look to the folder, and quit (for tests)."));
-    parser.addOptions({recipeOpt, setOpt, renderOpt, shotOpt, tabOpt, testOpt, walkOpt});
+    parser.addOptions({recipeOpt, setOpt, renderOpt, shotOpt, tabOpt, showOpt, testOpt, walkOpt});
     parser.process(app);
 
     MainWindow window;
@@ -1905,7 +2866,7 @@ int main(int argc, char **argv)
         if (QTabWidget *tabs = window.findChild<QTabWidget *>()) tabs->setCurrentIndex(parser.value(tabOpt).toInt());
     window.show();
     if (parser.isSet(renderOpt)) window.renderTo(parser.value(renderOpt));
-    if (parser.isSet(shotOpt)) window.screenshotAfterRender(parser.value(shotOpt));
+    if (parser.isSet(shotOpt)) window.screenshotAfterRender(parser.value(shotOpt), parser.value(showOpt));
     if (parser.isSet(walkOpt)) window.exercise();
     if (!parser.positionalArguments().isEmpty()) window.open(parser.positionalArguments().first());
     else if (parser.isSet(renderOpt) || parser.isSet(shotOpt) || parser.isSet(walkOpt)) { fprintf(stderr, "polajuice-qt: a photograph is needed for that\n"); return 1; }
